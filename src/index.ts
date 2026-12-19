@@ -73,6 +73,10 @@ const alerter = new OpsAlerter(
   config.NTFY_URL && config.NTFY_TOPIC
     ? { url: config.NTFY_URL, topic: config.NTFY_TOPIC, token: config.NTFY_TOKEN }
     : undefined,
+  Date.now,
+  config.TELEGRAM_BOT_TOKEN && config.TELEGRAM_CHAT_ID
+    ? { token: config.TELEGRAM_BOT_TOKEN, chatId: config.TELEGRAM_CHAT_ID }
+    : undefined,
 )
 const rspamd = config.RSPAMD_URL
   ? new RspamdClient(config.RSPAMD_URL, config.RSPAMD_TIMEOUT_MS)
@@ -133,6 +137,7 @@ const server = serve(
       warmup,
       throttle,
       blocklists: blocklists ?? undefined,
+      alerter,
     }).fetch,
     port: config.PORT,
   },

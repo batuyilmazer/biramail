@@ -221,7 +221,7 @@ function blocklistCard(b) {
 }
 
 async function pageOverview() {
-  const [o, errors, bl] = await Promise.all([api('GET', '/overview'), api('GET', '/logs?level=warn&limit=15'), api('GET', '/blocklists', undefined, true).catch(() => null)])
+  const [o, errors, bl, al] = await Promise.all([api('GET', '/overview'), api('GET', '/logs?level=warn&limit=15'), api('GET', '/blocklists', undefined, true).catch(() => null), api('GET', '/alerts', undefined, true).catch(() => null)])
   await apps()
   const out = o.outbound_24h
   $main.replaceChildren(
@@ -237,6 +237,13 @@ async function pageOverview() {
       stat(t('Suppression list'), o.suppressions),
       stat(t('Warnings / errors (24h)'), (o.logs_24h.warn || 0) + ' / ' + (o.logs_24h.error || 0)),
     ),
+    h('h2', {}, t('Alerts')),
+    al && al.channels.length
+      ? h('p', {}, t('Alerts go to: ') + al.channels.join(', ') + ' ', h('button', { class: 'secondary', onclick: async () => {
+        await api('POST', '/alerts/test')
+        toast(t('Test alert sent'))
+      } }, t('Send test alert')))
+      : h('p', { class: 'muted' }, t('Alerts are only logged. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to get them on Telegram.')),
     h('h2', {}, t('Blocklists')),
     blocklistCard(bl),
     h('h2', {}, t('Latest warnings and errors')),

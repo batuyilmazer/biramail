@@ -29,9 +29,30 @@ export interface NtfyOptions {
   fetchFn?: typeof fetch
 }
 
+export interface TelegramOptions {
+  /** Bot token from @BotFather. */
+  token: string
+  /** Chat (user, group or channel) the bot posts to. */
+  chatId: string
+  /** API base, for tests. Default https://api.telegram.org */
+  apiUrl?: string
+  fetchFn?: typeof fetch
+}
+
+const PRIORITY_ICON: Record<AlertPriority, string> = {
+  min: 'ℹ️',
+  low: 'ℹ️',
+  default: '⚠️',
+  high: '❗',
+  urgent: '🚨',
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
 /**
- * Sends operator alerts. With ntfy configured they are pushed to the topic; they are always
- * logged as warnings too, so nothing is lost when ntfy is down or not set up.
+ * Sends operator alerts to Telegram and/or ntfy, whichever is configured. They are always
+ * logged as warnings too, so nothing is lost when a channel is down or not set up.
  */
 export class OpsAlerter implements Alerter {
   private readonly lastSent = new Map<string, number>()
@@ -40,7 +61,13 @@ export class OpsAlerter implements Alerter {
     private readonly logger: Logger,
     private readonly ntfy?: NtfyOptions,
     private readonly now: () => number = Date.now,
+    private readonly telegram?: TelegramOptions,
   ) {}
+
+  /** Names of the channels alerts are delivered to (besides the log). */
+  channels(): string[] {
+    return [...(this.telegram ? ['telegram'] : []), ...(this.ntfy ? ['ntfy'] : [])]
+  }
 
   async send(alert: Alert): Promise<void> {
     if (alert.key) {
@@ -50,6 +77,39 @@ export class OpsAlerter implements Alerter {
       this.lastSent.set(alert.key, this.now())
     }
     this.logger.warn('alert', { title: alert.title, message: alert.message, key: alert.key })
+    await Promise.all([this.toTelegram(alert), this.toNtfy(alert)])
+  }
+
+  private async toTelegram(alert: Alert): Promise<void> {
+    if (!this.telegram) return
+    const { token, chatId, apiUrl = 'https://api.telegram.org', fetchFn = fetch } = this.telegram
+    const priority = alert.priority ?? 'default'
+    try {
+      const res = await fetchFn(`${apiUrl.replace(/\/+$/, '')}/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: `${PRIORITY_ICON[priority]} <b>${escapeHtml(alert.title)}</b>\n${escapeHtml(alert.message)}`,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          // Low-priority alerts arrive silently.
+          disable_notification: priority === 'min' || priority === 'low',
+        }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!res.ok) throw new Error(`telegram answered ${res.status}`)
+    } catch (err) {
+      // The token is part of the URL: never log the request, only the error text.
+      this.logger.error('alert delivery failed', {
+        channel: 'telegram',
+        error: String(err).replaceAll(token, '***'),
+        title: alert.title,
+      })
+    }
+  }
+
+  private async toNtfy(alert: Alert): Promise<void> {
     if (!this.ntfy) return
     const { url, topic, token, fetchFn = fetch } = this.ntfy
     try {
@@ -68,7 +128,11 @@ export class OpsAlerter implements Alerter {
       })
       if (!res.ok) throw new Error(`ntfy answered ${res.status}`)
     } catch (err) {
-      this.logger.error('alert delivery failed', { error: String(err), title: alert.title })
+      this.logger.error('alert delivery failed', {
+        channel: 'ntfy',
+        error: String(err),
+        title: alert.title,
+      })
     }
   }
 }

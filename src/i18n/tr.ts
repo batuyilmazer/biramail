@@ -676,4 +676,12 @@ export const TR: Record<string, string> = {
   List: 'Liste',
   Codes: 'Kodlar',
   Blocklists: 'Karalisteler',
+  Alerts: 'Uyarılar',
+  'Alerts go to: ': 'Uyarılar şuraya gider: ',
+  'Test alert sent': 'Deneme uyarısı gönderildi',
+  'Send test alert': 'Deneme uyarısı gönder',
+  'Alerts are only logged. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to get them on Telegram.':
+    'Uyarılar yalnızca loglanıyor. Telegram üzerinden almak için TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID ayarlayın.',
+  'Test alert from {brand}': '{brand} deneme uyarısı',
+  'Alerts reach this chat. Nothing is wrong.': 'Uyarılar bu sohbete ulaşıyor. Sorun yok.',
 }
