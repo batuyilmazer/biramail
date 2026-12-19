@@ -10,6 +10,7 @@ import {
   passes,
 } from '../db/schema.js'
 import { randomBase62, sha256Hex } from '../lib/crypto.js'
+import { safeRequest } from '../lib/safe-http.js'
 import { passUsable } from './passes.js'
 
 export const CODE_TTL_MS = 5 * 60_000
@@ -95,15 +96,16 @@ export type FetchMetadata = (url: string) => Promise<unknown>
 
 /** Fetches a Client ID Metadata Document: no redirects, 5 s, at most 32 KiB of JSON. */
 export const fetchClientMetadata: FetchMetadata = async (url) => {
-  const res = await fetch(url, {
-    redirect: 'error',
+  // Anyone can name a CIMD URL, so it must never reach the server's own network.
+  const res = await safeRequest(url, {
     signal: AbortSignal.timeout(5000),
     headers: { accept: 'application/json' },
+    maxBodyBytes: CIMD_MAX_BYTES,
+    allowPrivate: false,
   })
+  if (res.status >= 300 && res.status < 400) throw new Error('redirects are not followed')
   if (!res.ok) throw new Error(`status ${res.status}`)
-  const text = await res.text()
-  if (text.length > CIMD_MAX_BYTES) throw new Error('document too large')
-  return JSON.parse(text)
+  return JSON.parse(res.text)
 }
 
 export interface GrantOwner {
