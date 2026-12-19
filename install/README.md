@@ -3,7 +3,7 @@
 One command on a fresh Linux server (2 GB RAM, Docker or nothing yet):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/batuyilmazer/birapizza-mail/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.sh | sudo sh
 ```
 
 The installer checks the server (Docker, memory, disk, free ports, outbound port 25), installs

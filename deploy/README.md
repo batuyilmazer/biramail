@@ -1,7 +1,7 @@
 # Deploying biramail
 
 `main` is production: every push to `main` runs the full CI, builds an image
-(`ghcr.io/batuyilmazer/birapizza-mail:<commit sha>` and `:main`) and deploys it
+(`ghcr.io/batuyilmazer/biramail:<commit sha>` and `:main`) and deploys it
 to the devserver. Development happens on `dev`; `main` only moves through a
 release PR (`dev` → `main`).
 
@@ -129,7 +129,7 @@ same release).
 ### 1. Server (as root on the devserver)
 
 ```sh
-git clone https://github.com/batuyilmazer/birapizza-mail /tmp/biramail-setup   # or copy deploy/
+git clone https://github.com/batuyilmazer/biramail /tmp/biramail-setup   # or copy deploy/
 sh /tmp/biramail-setup/deploy/server-setup.sh "<deploy public key>" api.mail.bira.pizza
 ```
 

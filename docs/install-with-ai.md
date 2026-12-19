@@ -14,7 +14,7 @@ the provider to open outbound port 25 if it is blocked.
 Copy this into your agent, after filling in the first lines.
 
 ```text
-Install biramail (self-hosted mail server, https://github.com/batuyilmazer/birapizza-mail) on
+Install biramail (self-hosted mail server, https://github.com/batuyilmazer/biramail) on
 this server.
 
 Domain: example.com
@@ -41,7 +41,7 @@ Follow docs/install-with-ai.md in that repository:
 ### 1. Install and configure
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/batuyilmazer/birapizza-mail/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.sh \
   | sudo sh -s -- --no-start --domain example.com --acme-email me@example.org --proxy caddy --yes --json
 ```
 

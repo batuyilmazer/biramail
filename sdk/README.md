@@ -1,6 +1,6 @@
 # biramail
 
-TypeScript client for a [biramail](https://github.com/batuyilmazer/birapizza-mail) server, the
+TypeScript client for a [biramail](https://github.com/batuyilmazer/biramail) server, the
 self-hosted multi-tenant mail service. Sending works like the Resend SDK: in most apps,
 replacing `new Resend(key)` with `new Biramail(key, { baseUrl })` is all it takes.
 

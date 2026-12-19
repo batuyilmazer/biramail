@@ -1,7 +1,7 @@
 #!/bin/sh
 # biramail installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/batuyilmazer/birapizza-mail/main/install.sh | sudo sh
+#   curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.sh | sudo sh
 #
 # Checks the server (Docker, memory, disk, ports, outbound port 25), installs the `biramail`
 # command, pulls the image and starts the setup wizard. Everything after `--` goes to
@@ -14,7 +14,7 @@
 # --install-docker (install Docker without asking), --no-start (only write the config).
 set -eu
 
-REPO=${BIRAMAIL_REPO:-batuyilmazer/birapizza-mail}
+REPO=${BIRAMAIL_REPO:-batuyilmazer/biramail}
 REF=${BIRAMAIL_REF:-main}
 DIR=${BIRAMAIL_DIR:-/opt/biramail}
 BIN=/usr/local/bin/biramail

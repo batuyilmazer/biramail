@@ -11,7 +11,7 @@ name: ${COMPOSE_PROJECT_NAME:-biramail}
 
 services:
   app:
-    image: ${BIRAMAIL_IMAGE:-ghcr.io/batuyilmazer/birapizza-mail}:${BIRAMAIL_TAG:-main}
+    image: ${BIRAMAIL_IMAGE:-ghcr.io/batuyilmazer/biramail}:${BIRAMAIL_TAG:-main}
     restart: unless-stopped
     env_file: app.env
     environment:
