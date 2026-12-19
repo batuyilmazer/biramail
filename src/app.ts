@@ -32,6 +32,7 @@ import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1CatchAllRoutes } from './routes/v1/catch-all.js'
+import { v1ContactRoutes } from './routes/v1/contacts.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
@@ -43,6 +44,7 @@ import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { BaseAddressService } from './services/base-addresses.js'
 import { CatchAllService } from './services/catch-all.js'
+import { ContactService } from './services/contacts.js'
 import { type DomainResolver, DomainService } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
@@ -167,6 +169,7 @@ export function createApp({
   const catchAllRoutes = v1CatchAllRoutes(new CatchAllService(db))
   const templates = new TemplateService(db)
   const templateRoutes = v1TemplateRoutes(templates)
+  const contactRoutes = v1ContactRoutes(new ContactService(db))
   const setup = new SetupService({
     apps,
     domains,
@@ -261,6 +264,7 @@ export function createApp({
         ['/addresses', addressRoutes],
         ['/catch-all', catchAllRoutes],
         ['/templates', templateRoutes],
+        ['/contacts', contactRoutes],
       ],
     }),
   )
@@ -295,6 +299,7 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
   app.route('/admin/apps/:appId/v1/catch-all', catchAllRoutes)
   app.route('/admin/apps/:appId/v1/templates', templateRoutes)
+  app.route('/admin/apps/:appId/v1/contacts', contactRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -344,6 +349,7 @@ export function createApp({
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES, templates))
   app.route('/v1/invites', v1InviteRoutes(invites))
   app.route('/v1/templates', templateRoutes)
+  app.route('/v1/contacts', contactRoutes)
   app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)

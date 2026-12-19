@@ -34,7 +34,9 @@ tags:
   - name: Emails
     description: Send transactional email (Resend-compatible) and follow its delivery.
   - name: Templates
-    description: Built-in templates (verification code, magic link, notice, ...).
+    description: Built-in templates (verification code, magic link, notice, ...) and the app's own stored templates.
+  - name: Contacts
+    description: People the app sends broadcasts to (feature `audiences`).
   - name: Accounts
     description: Mailboxes of the app (receive mail, IMAP/JMAP/POP3 login).
   - name: Messages
@@ -818,6 +820,154 @@ paths:
             message/rfc822:
               schema: { type: string, format: binary }
 
+  /v1/contacts:
+    get:
+      operationId: listContacts
+      tags: [Contacts]
+      summary: List contacts
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/ContactStatus" } }
+        - { name: search, in: query, description: "Part of the address or name.", schema: { type: string } }
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, enum: [list] }
+                  data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+                  next_cursor: { type: [string, "null"] }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createContact
+      tags: [Contacts]
+      summary: Add a contact
+      description: |
+        An address already on the app's suppression list starts as `bounced`, `complained` or
+        `unsubscribed`. At most 100,000 contacts per app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/ContactInput" }
+                - { type: object, required: [email] }
+      responses:
+        "201":
+          description: The contact.
+          content:
+            application/json:
+              schema: { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/contacts/import:
+    post:
+      operationId: importContacts
+      tags: [Contacts]
+      summary: Import up to 10,000 contacts
+      description: |
+        JSON `{ contacts: [ContactInput], on_conflict? }` or a CSV file (`Content-Type: text/csv`,
+        `,` or `;` separated) with a header row: `email` (required), `first_name`, `last_name`,
+        `language`, `unsubscribed` (`true`/`1`/`yes`/`evet`); every other column becomes a
+        property. Existing addresses are updated (`on_conflict=update`, properties merged) or left
+        alone (`skip`). An import can unsubscribe a contact but never subscribes one again.
+      parameters:
+        - { name: on_conflict, in: query, schema: { type: string, enum: [update, skip], default: update } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contacts]
+              properties:
+                contacts: { type: array, maxItems: 10000, items: { $ref: "#/components/schemas/ContactInput" } }
+                on_conflict: { type: string, enum: [update, skip] }
+          text/csv:
+            schema: { type: string }
+      responses:
+        "200":
+          description: What happened to the rows. Invalid rows are listed, the rest are imported.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created: { type: integer }
+                  updated: { type: integer }
+                  skipped: { type: integer }
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      properties: { row: { type: integer }, message: { type: string } }
+        "413": { description: Larger than 10 MB. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/contacts/export:
+    get:
+      operationId: exportContacts
+      tags: [Contacts]
+      summary: Export all contacts
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
+      responses:
+        "200":
+          description: A file download; CSV has one column per property.
+          content:
+            text/csv: { schema: { type: string } }
+            application/json:
+              schema:
+                type: object
+                properties: { data: { type: array, items: { $ref: "#/components/schemas/Contact" } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/contacts/{ref}:
+    parameters:
+      - { name: ref, in: path, required: true, description: "Contact id or email address.", schema: { type: string } }
+    get:
+      operationId: getContact
+      tags: [Contacts]
+      summary: Get a contact
+      responses:
+        "200":
+          description: The contact.
+          content:
+            application/json:
+              schema: { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateContact
+      tags: [Contacts]
+      summary: Change a contact
+      description: |
+        `properties` are merged; a `null` value removes one. `unsubscribed: false` subscribes an
+        unsubscribed contact again; bounced and complained contacts answer `422 contact_suppressed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactInput" }
+      responses:
+        "200":
+          description: The changed contact.
+          content:
+            application/json:
+              schema: { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { description: "`contact_suppressed`." }
+    delete:
+      operationId: deleteContact
+      tags: [Contacts]
+      summary: Delete a contact
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/webhooks:
     post:
       operationId: createWebhook
@@ -1590,6 +1740,38 @@ components:
           login_alert,
           receipt,
         ]
+    ContactStatus:
+      type: string
+      enum: [subscribed, unsubscribed, bounced, complained]
+      description: "`bounced`, `complained` (and `unsubscribed` for one-click unsubscribes) follow the app's suppression list."
+    ContactInput:
+      type: object
+      properties:
+        email: { type: string, format: email }
+        first_name: { type: [string, "null"], maxLength: 200 }
+        last_name: { type: [string, "null"], maxLength: 200 }
+        language: { type: [string, "null"], enum: [tr, en, null] }
+        properties:
+          type: object
+          description: "Up to 50 values (string, number, boolean); names are letters, digits and _ and work as template variables."
+          additionalProperties: { type: [string, number, boolean, "null"] }
+        unsubscribed: { type: boolean }
+    Contact:
+      type: object
+      properties:
+        object: { type: string, enum: [contact] }
+        id: { type: string, format: uuid }
+        email: { type: string }
+        first_name: { type: [string, "null"] }
+        last_name: { type: [string, "null"] }
+        language: { type: [string, "null"] }
+        properties: { type: object, additionalProperties: true }
+        status: { $ref: "#/components/schemas/ContactStatus" }
+        unsubscribed: { type: boolean, description: "true unless status is subscribed" }
+        source: { type: string, enum: [api, import, form, panel] }
+        unsubscribed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     BuiltinTemplate:
       type: object
       properties:
