@@ -826,10 +826,19 @@ paths:
       tags: [Contacts]
       summary: List contacts
       parameters:
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 50 },
+          }
         - { name: cursor, in: query, schema: { type: string } }
         - { name: status, in: query, schema: { $ref: "#/components/schemas/ContactStatus" } }
-        - { name: search, in: query, description: "Part of the address or name.", schema: { type: string } }
+        - {
+            name: search,
+            in: query,
+            description: "Part of the address or name.",
+            schema: { type: string },
+          }
       responses:
         "200":
           description: Newest first.
@@ -862,7 +871,8 @@ paths:
           description: The contact.
           content:
             application/json:
-              schema: { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+              schema:
+                { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "409": { $ref: "#/components/responses/Conflict" }
   /v1/contacts/import:
@@ -877,7 +887,11 @@ paths:
         property. Existing addresses are updated (`on_conflict=update`, properties merged) or left
         alone (`skip`). An import can unsubscribe a contact but never subscribes one again.
       parameters:
-        - { name: on_conflict, in: query, schema: { type: string, enum: [update, skip], default: update } }
+        - {
+            name: on_conflict,
+            in: query,
+            schema: { type: string, enum: [update, skip], default: update },
+          }
       requestBody:
         required: true
         content:
@@ -886,7 +900,12 @@ paths:
               type: object
               required: [contacts]
               properties:
-                contacts: { type: array, maxItems: 10000, items: { $ref: "#/components/schemas/ContactInput" } }
+                contacts:
+                  {
+                    type: array,
+                    maxItems: 10000,
+                    items: { $ref: "#/components/schemas/ContactInput" },
+                  }
                 on_conflict: { type: string, enum: [update, skip] }
           text/csv:
             schema: { type: string }
@@ -923,11 +942,18 @@ paths:
             application/json:
               schema:
                 type: object
-                properties: { data: { type: array, items: { $ref: "#/components/schemas/Contact" } } }
+                properties:
+                  { data: { type: array, items: { $ref: "#/components/schemas/Contact" } } }
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/contacts/{ref}:
     parameters:
-      - { name: ref, in: path, required: true, description: "Contact id or email address.", schema: { type: string } }
+      - {
+          name: ref,
+          in: path,
+          required: true,
+          description: "Contact id or email address.",
+          schema: { type: string },
+        }
     get:
       operationId: getContact
       tags: [Contacts]
@@ -937,7 +963,8 @@ paths:
           description: The contact.
           content:
             application/json:
-              schema: { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+              schema:
+                { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
         "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: updateContact
@@ -956,7 +983,8 @@ paths:
           description: The changed contact.
           content:
             application/json:
-              schema: { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+              schema:
+                { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { description: "`contact_suppressed`." }
