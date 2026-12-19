@@ -829,6 +829,16 @@ hatasında olaylar düşer ve bu durum stdout'a yazılır. Sağlık kontrolleri 
 loglanmaz, admin yazmaları (POST/PATCH/DELETE) iz için loglanır. `LOG_RETENTION_DAYS` (varsayılan
 30) günden eski kayıtlar saatlik silinir; `LOG_STORE=false` tabloya yazmayı kapatır.
 
+**Bakım işi.** Servis günde bir kez (açılıştan 10 dakika sonra başlayarak) temizlik yapar:
+`CHANGE_LOG_RETENTION_DAYS` (varsayılan 90) günden eski `jmap_changes` ve `imap_expunged`
+satırlarını siler (her hesap/posta kutusunun en yeni satırı durumu korumak için kalır). Daha eski
+bir durumla gelen JMAP `/changes` çağrısı `cannotCalculateChanges` alır ve istemci baştan eşitler;
+IMAP QRESYNC istemcisi eksik UID'lerin tamamını `VANISHED (EARLIER)` olarak alır.
+`JMAP_UPLOAD_RETENTION_HOURS` (varsayılan 24) saatten eski JMAP yüklemeleri unutulur. Hiçbir mesaj,
+giden mail ya da yüklemenin kullanmadığı ve `BLOB_GC_GRACE_HOURS` (varsayılan 24) saatten eski
+blob'lar silinir; veritabanında hiç mesaj yoksa blob temizliği güvenlik için atlanır.
+`MAINTENANCE=false` hepsini kapatır.
+
 | Uç | Açıklama |
 | --- | --- |
 | `GET /admin/logs` | Filtreler: `level` (en düşük), `category` (`http,smtp_in,outbound,webhook,jmap,system`), `app_id`, `account_id`, `q` (mesaj veya alanlarda metin), `since`, `until`. Sayfalama `before=<next_before>`, canlı takip `after=<son id>`. |

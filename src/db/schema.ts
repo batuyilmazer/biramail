@@ -337,12 +337,25 @@ export const imapExpunged = pgTable(
       .references(() => mailboxes.id, { onDelete: 'cascade' }),
     uid: integer('uid').notNull(),
     modseq: bigint('modseq', { mode: 'number' }).notNull(),
+    /** When the message left the mailbox; maintenance prunes by it. */
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.mailboxId, t.uid] }),
     index('imap_expunged_mailbox_modseq').on(t.mailboxId, t.modseq),
   ],
 )
+
+/**
+ * Highest `imap_expunged` modseq of a mailbox that maintenance pruned. A QRESYNC client whose
+ * known modseq is below it gets every missing UID as VANISHED instead of the exact list.
+ */
+export const imapExpungedFloors = pgTable('imap_expunged_floors', {
+  mailboxId: uuid('mailbox_id')
+    .primaryKey()
+    .references(() => mailboxes.id, { onDelete: 'cascade' }),
+  modseq: bigint('modseq', { mode: 'number' }).notNull(),
+})
 
 export type Mailbox = typeof mailboxes.$inferSelect
 export type Message = typeof messages.$inferSelect
@@ -580,6 +593,20 @@ export const jmapChanges = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('jmap_changes_account_type_modseq').on(t.accountId, t.type, t.modseq)],
+)
+
+/**
+ * Highest `jmap_changes` modseq of an account and type that maintenance pruned. `/changes`
+ * calls with an older `sinceState` answer `cannotCalculateChanges`, so the client resyncs.
+ */
+export const jmapChangeFloors = pgTable(
+  'jmap_change_floors',
+  {
+    accountId: uuid('account_id').notNull(),
+    type: text('type').notNull(),
+    modseq: bigint('modseq', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.type] })],
 )
 
 /** Blobs a JMAP client uploaded (RFC 8620 section 6.1); an account may only use its own. */

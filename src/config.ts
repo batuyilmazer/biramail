@@ -136,6 +136,17 @@ const ConfigSchema = z.object({
     .transform((v) => v === 'true'),
   /** Delete stored log events after this many days (0 keeps them). */
   LOG_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(30),
+  /** Daily housekeeping: change-log pruning, old JMAP uploads, unreferenced blobs. */
+  MAINTENANCE: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Prune JMAP/IMAP change-log rows older than this (clients offline longer resync). 0 keeps them. */
+  CHANGE_LOG_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
+  /** Forget JMAP uploads after this many hours (at least 1, per RFC 8620). */
+  JMAP_UPLOAD_RETENTION_HOURS: z.coerce.number().int().min(1).max(8760).default(24),
+  /** Unreferenced blobs younger than this are never deleted. */
+  BLOB_GC_GRACE_HOURS: z.coerce.number().int().min(1).max(8760).default(24),
   /** Message submission with STARTTLS (587 in production). 0 disables it. Needs SMTP_TLS_*. */
   SUBMISSION_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   /** Message submission with implicit TLS (465 in production). 0 disables it. Needs SMTP_TLS_*. */
