@@ -85,6 +85,11 @@ export interface ThrottleOptions {
   /** First pause after a 421 / 4.7.x; doubles on repeats up to `maxPauseMs`. */
   pauseMs: number
   maxPauseMs: number
+  /**
+   * Where the schedule and start come from when they can change at run time (the admin panel's
+   * warm-up settings). Overrides `schedule` and `warmupStart`.
+   */
+  settings?: (now: Date) => Promise<{ schedule: WarmupSchedule; warmupStart: Date | null }>
 }
 
 export const DEFAULT_THROTTLE: ThrottleOptions = {
@@ -162,7 +167,8 @@ export class Throttle {
         reason: `${who} paused after rate limit or block`,
       }
     }
-    const cap = dailyCap(this.o.schedule, this.o.warmupStart, now)
+    const { schedule, warmupStart } = this.o.settings ? await this.o.settings(now) : this.o
+    const cap = dailyCap(schedule, warmupStart, now)
     if (cap !== null) {
       const day = await this.attemptsSince(new Date(now.getTime() - 86_400_000))
       if (day >= cap) {
@@ -223,6 +229,13 @@ export class Throttle {
     }
     if (responses.length > 0) this.paused.delete(key)
     return null
+  }
+
+  /** Receivers that are paused now, for the admin panel. */
+  pauses(now = new Date()): { key: string; until: Date; backoff_ms: number }[] {
+    return [...this.paused.entries()]
+      .filter(([, p]) => p.until > now.getTime())
+      .map(([key, p]) => ({ key, until: new Date(p.until), backoff_ms: p.lastMs }))
   }
 
   /** Delivery attempts (delivered, bounced, deferred) since `since`, optionally to one provider. */

@@ -59,6 +59,8 @@ tags:
     description: Send addresses on the shared base domain.
   - name: Catch-all
     description: Account that receives mail for unknown addresses of a domain.
+  - name: Warm-up
+    description: For the IP warm-up add-on. Only the base domain app's key may call these.
   - name: Invites
     description: Invite codes that let people open an account themselves.
   - name: Magic links
@@ -1931,6 +1933,85 @@ paths:
         - { name: domain, in: path, required: true, schema: { type: string } }
       responses:
         "204": { description: Removed. }
+
+  /v1/warmup/budget:
+    get:
+      operationId: getWarmupBudget
+      tags: [Warm-up]
+      summary: Today's seed mail budget
+      description: >-
+        How many seed mails (send them with the tag `warmup`) may still go out today. Real mail
+        goes first: the budget only uses the room under the day's warm-up cap that real traffic
+        leaves, then the per-seed ceiling applies. Ask again every hour.
+      parameters:
+        - {
+            name: seeds,
+            in: query,
+            required: false,
+            schema: { type: integer, minimum: 0 },
+            description: Number of seed inboxes (default the latest report's count).,
+          }
+      responses:
+        "200":
+          description: The budget.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cap: { type: integer, description: Daily cap of the schedule today. }
+                  real:
+                    {
+                      type: integer,
+                      description: Real delivery attempts in 24h plus real mail queued.,
+                    }
+                  target: { type: integer, description: What the volume setting asks for. }
+                  today: { type: integer, description: Seed mails allowed today. }
+                  sent_today: { type: integer }
+                  remaining: { type: integer }
+                  reason: { type: [string, "null"] }
+                  seeding_enabled: { type: boolean }
+                  per_seed_cap: { type: integer }
+                  tapered: { type: boolean }
+                  tag:
+                    {
+                      type: object,
+                      properties: { name: { type: string }, value: { type: string } },
+                    }
+                  recompute_after_seconds: { type: integer }
+        "403": { description: Not the base domain app. }
+  /v1/warmup/reports:
+    post:
+      operationId: reportWarmupPlacement
+      tags: [Warm-up]
+      summary: Report where seed mails landed
+      description: Per seed inbox counts of a day; a later report of the same day and seed replaces the earlier one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seeds]
+              properties:
+                day: { type: string, format: date, description: "UTC day, default today." }
+                seeds:
+                  type: array
+                  items:
+                    type: object
+                    required: [seed, inbox, spam]
+                    properties:
+                      seed: { type: string, description: Seed inbox address. }
+                      inbox: { type: integer, minimum: 0 }
+                      spam: { type: integer, minimum: 0 }
+                      missing: { type: integer, minimum: 0 }
+                      replied: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema: { type: object, properties: { stored: { type: integer } } }
 
   /v1/invites:
     post:

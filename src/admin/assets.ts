@@ -56,6 +56,7 @@ export const panelHtml = () => `<!doctype html>
     <a href="#/accounts" data-admin>${t('Accounts')}</a>
     <a href="#/outbound" data-admin>${t('Outbound queue')}</a>
     <a href="#/suppressions" data-admin>${t('Suppression list')}</a>
+    <a href="#/warmup" data-admin>${t('IP warm-up')}</a>
     <a href="#/passes" data-admin>${t('Developer invites')}</a>
     <a href="#/logs">${t('Logs')}</a>
     <a href="#/mcp">MCP</a>
@@ -446,6 +447,88 @@ async function pageSuppressions(params) {
         pageSuppressions(params)
       } }, t('Remove')))))),
     suppressions.length === 0 ? h('p', { class: 'muted' }, t('The list is empty.')) : '',
+  )
+}
+
+// IP warm-up: the schedule and seed volume, today's budget and seed inbox placement.
+const VOLUME_MODES = { fixed: 'Fixed count per day', percent: '% of the room real traffic leaves', fill: 'Fill the remainder (flexible)' }
+const pct = (x) => (x === null || x === undefined ? '' : (x * 100).toFixed(1) + '%')
+
+async function pageWarmup() {
+  const w = await api('GET', '/warmup')
+  const s = w.settings
+  const b = w.budget
+  const start = h('input', { type: 'date', value: s.start_date || '' })
+  const schedule = h('textarea', { rows: 2, cols: 60, class: 'mono' }, s.schedule.map((x) => x[0] + ':' + x[1]).join(', '))
+  const mode = h('select', {}, Object.entries(VOLUME_MODES).map(([k, v]) => h('option', { value: k, selected: k === s.volume_mode }, t(v))))
+  const value = h('input', { type: 'number', min: 0, value: s.volume_value })
+  const valueLabel = h('label', {}, '', value)
+  const showValue = () => {
+    valueLabel.hidden = mode.value === 'fill'
+    valueLabel.firstChild.textContent = mode.value === 'percent' ? t('Percent') : t('Mails per day')
+    value.max = mode.value === 'percent' ? 100 : ''
+  }
+  mode.onchange = showValue
+  showValue()
+  const perSeed = h('input', { type: 'number', min: 1, max: 1000, value: s.per_seed_cap })
+  const taper = h('input', { type: 'checkbox', checked: s.taper_enabled })
+  const save = async (patch, msg) => { await api('PATCH', '/warmup', patch); toast(msg || t('Saved')); pageWarmup() }
+  const stateBadge = !s.seeding_enabled
+    ? badge(t('seed mails off'), 's-suspended')
+    : s.tapered_at ? badge(t('tapered (half volume) since ') + fmtTime(s.tapered_at), 's-paused') : badge(t('seed mails on'), 's-active')
+  const pauses = w.pauses === null
+    ? h('p', { class: 'muted' }, t('This process does not deliver mail, so it has no pause list.'))
+    : w.pauses.length === 0
+      ? h('p', { class: 'muted' }, t('No receiver is paused.'))
+      : table([t('Receiver'), t('Paused until'), t('Back-off')], w.pauses.map((p) => h('tr', {},
+        h('td', { class: 'mono' }, p.key), h('td', {}, fmtTime(p.until)), h('td', {}, Math.round(p.backoff_ms / 60000) + ' ' + t('min')))))
+  $main.replaceChildren(
+    h('h1', {}, t('IP warm-up')),
+    h('p', { class: 'muted' }, t('The daily cap grows by the schedule. Seed mails (warm-up add-on) only use the room real traffic leaves under the cap; real mail always goes first. The budget is recomputed every hour.')),
+    h('div', { class: 'row card' }, stateBadge,
+      h('button', { class: s.seeding_enabled ? 'danger' : 'secondary', onclick: async () => {
+        if (s.seeding_enabled && !confirm(t('Seed mails stop completely until you switch them on again. Continue?'))) return
+        await save({ seeding_enabled: !s.seeding_enabled })
+      } }, s.seeding_enabled ? t('Switch seed mails off') : t('Switch seed mails on'))),
+    h('div', { class: 'grid' },
+      stat(t('Warm-up day'), s.day === null ? t('not started') : s.day + ' / ' + s.schedule_end_day),
+      stat(t('Daily cap today'), b.cap),
+      stat(t('Real mail (24h + queued)'), b.real),
+      stat(t('Seed mails (24h)'), w.attempts_24h.warmup),
+      stat(t('Seed budget today'), b.today + (b.target !== b.today ? ' (' + t('target ') + b.target + ')' : '')),
+      stat(t('Seed mails left today'), b.remaining),
+      stat(t('Seed inboxes'), w.seeds === null ? '–' : w.seeds),
+    ),
+    b.reason ? h('p', { class: 'muted' }, t('Note: ') + t(b.reason)) : '',
+    h('form', { class: 'card more', onsubmit: async (e) => {
+      e.preventDefault()
+      await save({
+        start_date: start.value || null,
+        schedule: schedule.value,
+        volume_mode: mode.value,
+        ...(mode.value === 'fill' ? {} : { volume_value: Number(value.value || 0) }),
+        per_seed_cap: Number(perSeed.value),
+        taper_enabled: taper.checked,
+      })
+    } },
+      h('h2', {}, t('Settings')),
+      h('div', { class: 'row' },
+        h('label', {}, t('Day 1 (empty: no caps)'), start),
+        h('label', {}, t('Schedule (day:cap, …)'), schedule)),
+      h('div', { class: 'row more' },
+        h('label', {}, t('Seed volume'), mode), valueLabel,
+        h('label', {}, t('Per seed inbox per day, at most'), perSeed)),
+      h('label', { class: 'row more' }, taper, t('Taper: after the schedule, when seed spam placement stays under 5% for 14 days, halve the volume and keep it running')),
+      h('div', { class: 'more' }, h('button', {}, t('Save')))),
+    h('h2', {}, t('Seed inbox placement')),
+    w.placement.length === 0
+      ? h('p', { class: 'muted' }, t('No reports from the warm-up add-on yet.'))
+      : table([t('Day'), t('Seed inboxes'), t('Inbox'), t('Spam'), t('Missing'), t('Replied'), t('Spam rate')], w.placement.map((d) => h('tr', {},
+        h('td', {}, d.day), h('td', {}, d.seeds), h('td', {}, d.inbox), h('td', {}, d.spam), h('td', {}, d.missing), h('td', {}, d.replied),
+        h('td', {}, d.spam_rate !== null && d.spam_rate >= 0.05 ? badge(pct(d.spam_rate), 's-bounced') : pct(d.spam_rate))))),
+    h('h2', {}, t('Paused receivers')),
+    h('p', { class: 'muted' }, t('After a rate-limit reply (421 / 4.7.x) a provider waits 15 min, doubling up to 4 h; a block waits 4 h at once.')),
+    pauses,
   )
 }
 
@@ -1163,7 +1246,7 @@ async function route() {
     a.classList.toggle('active', target === (parts[0] || ''))
   }
   $main.replaceChildren(h('p', { class: 'muted' }, t('Loading…')))
-  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes']
+  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes', 'warmup']
   if (!isAdmin() && adminOnly.includes(parts[0] || '') && !(parts[0] === 'apps')) { location.hash = '#/apps'; return }
   try {
     if (parts[0] === 'mcp') await pageMcp()
@@ -1182,6 +1265,7 @@ async function route() {
     else if (parts[0] === 'accounts') await pageAccounts(params)
     else if (parts[0] === 'outbound') await pageOutbound(params)
     else if (parts[0] === 'suppressions') await pageSuppressions(params)
+    else if (parts[0] === 'warmup') await pageWarmup()
     else if (parts[0] === 'logs') await pageLogs(params)
     else await pageOverview()
   } catch (err) {

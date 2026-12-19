@@ -14,6 +14,7 @@ import { parseWith } from './lib/validation.js'
 import { mcpRoutes } from './mcp/server.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
+import type { Throttle } from './outbound/throttle.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
 import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { adminLogRoutes } from './routes/admin/logs.js'
@@ -21,6 +22,7 @@ import { adminOverviewRoutes } from './routes/admin/overview.js'
 import { adminPassRoutes } from './routes/admin/passes.js'
 import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
+import { adminWarmupRoutes } from './routes/admin/warmup.js'
 import { clientConfigRoutes } from './routes/client-config.js'
 import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
@@ -44,6 +46,7 @@ import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
 import { v1MagicLinkRoutes } from './routes/v1/magic-links.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
 import { v1TemplateRoutes } from './routes/v1/templates.js'
+import { v1WarmupRoutes } from './routes/v1/warmup.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
@@ -63,6 +66,7 @@ import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
 import { SubscriptionService } from './services/subscriptions.js'
 import { TemplateService } from './services/templates.js'
+import { WarmupService } from './services/warmup.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
 import { TrackingTokens } from './tracking/tracking.js'
@@ -95,6 +99,10 @@ export interface AppDeps {
   outboundScan?: OutboundScanOptions
   /** MCP OAuth state (tests replace the CIMD fetcher through it). */
   oauthService?: OAuthService
+  /** IP warm-up settings (index.ts builds it, seeded from env, and shares it with the throttle). */
+  warmup?: WarmupService
+  /** The delivery worker's throttle, for the panel's list of paused receivers. */
+  throttle?: Throttle
   /** Background jobs created by the app; filled in by createApp (index.ts starts them, tests tick them). */
   jobs?: { broadcasts?: BroadcastService }
 }
@@ -113,6 +121,8 @@ export function createApp({
   outboundScan,
   oauthService,
   jobs,
+  warmup: warmupDep,
+  throttle,
 }: AppDeps) {
   setBaseDomain(config.MAIL_BASE_DOMAIN)
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
@@ -136,6 +146,7 @@ export function createApp({
     { tokens: trackingTokens, baseUrl: publicApiUrl },
   )
   const invites = new InviteService(db, accounts, { emails, queue })
+  const warmup = warmupDep ?? new WarmupService(db)
   const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
@@ -358,6 +369,7 @@ export function createApp({
   })
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
+  app.route('/admin/warmup', adminWarmupRoutes(warmup, throttle))
   app.route('/admin', adminOverviewRoutes(db))
 
   // Public: mail client autoconfiguration, MTA-STS policy and TLS reports.
@@ -405,6 +417,7 @@ export function createApp({
   app.route('/v1/webhooks', webhookRoutes)
   app.route('/v1/addresses', addressRoutes)
   app.route('/v1/catch-all', catchAllRoutes)
+  app.route('/v1/warmup', v1WarmupRoutes(warmup, config.BASE_DOMAIN_APP))
 
   const jmap = jmapRoutes({
     db,
