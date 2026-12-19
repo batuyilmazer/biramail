@@ -90,6 +90,8 @@ export const apps = pgTable('apps', {
   suspendedByPass: boolean('suspended_by_pass').notNull().default(false),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
+  /** Most of the daily limit broadcasts may use, in percent (decision B6). */
+  broadcastShare: integer('broadcast_share').notNull().default(50),
   /**
    * Set when outbound sending is stopped (automatically on high bounce/complaint rates, or by
    * an admin). Queued mail waits and new mail is refused until an admin resumes sending.
@@ -393,6 +395,8 @@ export const outboundMessages = pgTable(
     canceledAt: timestamp('canceled_at', { withTimezone: true }),
     /** Delivery TTL: recipients not delivered by then are dropped (`email.expired`). */
     expiresAt: timestamp('expires_at', { withTimezone: true }),
+    /** Lower goes first: 0 transactional, 10 broadcasts (decision B6). */
+    priority: integer('priority').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('outbound_messages_app_created_idx').on(t.appId, t.createdAt)],
@@ -1043,3 +1047,78 @@ export const signupForms = pgTable(
 )
 
 export type SignupForm = typeof signupForms.$inferSelect
+
+/** Content of a broadcast: Markdown in the ready layout, raw HTML, or a stored template. */
+export interface BroadcastContent {
+  markdown?: string
+  html?: string
+  text?: string
+  /** Name or id of one of the app's stored templates. */
+  template?: string
+}
+
+/**
+ * A newsletter sent to a segment (or all contacts), optionally only to those subscribed to a
+ * topic (`/v1/broadcasts`). draft -> scheduled -> sending -> sent, or canceled.
+ */
+export const broadcasts = pgTable(
+  'broadcasts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    fromAddress: text('from_address').notNull(),
+    replyTo: jsonb('reply_to').$type<string[]>().notNull().default([]),
+    subject: text('subject'),
+    previewText: text('preview_text'),
+    content: jsonb('content').$type<BroadcastContent>().notNull(),
+    segmentId: uuid('segment_id').references(() => segments.id, { onDelete: 'set null' }),
+    topicId: uuid('topic_id').references(() => topics.id, { onDelete: 'set null' }),
+    /** Open / click tracking; null follows the app's default. */
+    trackOpens: boolean('track_opens'),
+    trackClicks: boolean('track_clicks'),
+    status: text('status').notNull().default('draft'),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    canceledAt: timestamp('canceled_at', { withTimezone: true }),
+    recipientCount: integer('recipient_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [
+    index('broadcasts_app_created_idx').on(t.appId, t.createdAt),
+    index('broadcasts_due_idx').on(t.status, t.scheduledAt),
+  ],
+)
+
+export type Broadcast = typeof broadcasts.$inferSelect
+
+/**
+ * Who a broadcast goes to, fixed when sending starts. pending -> sent (one outbound message
+ * each), skipped (left the topic or list meanwhile) or failed.
+ */
+export const broadcastRecipients = pgTable(
+  'broadcast_recipients',
+  {
+    broadcastId: uuid('broadcast_id')
+      .notNull()
+      .references(() => broadcasts.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id').notNull(),
+    email: text('email').notNull(),
+    status: text('status').notNull().default('pending'),
+    emailId: uuid('email_id').references(() => outboundMessages.id, { onDelete: 'set null' }),
+    error: text('error'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.broadcastId, t.contactId] }),
+    index('broadcast_recipients_status_idx').on(t.broadcastId, t.status),
+    index('broadcast_recipients_email_id_idx').on(t.emailId),
+  ],
+)

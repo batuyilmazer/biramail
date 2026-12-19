@@ -648,6 +648,28 @@ redirect_url?, from?, enabled? }`, app başına en fazla 20). Yanıtta barındı
   segments?, redirect_url? }` → `pending` + `confirmation_email_id`. `double_opt_in` olmadan
   `topics`/`segments` hemen uygulanır.
 
+### Bültenler (broadcasts)
+
+`/v1/broadcasts`: taslak oluştur (`{ name, from, reply_to?, subject?, preview_text?, markdown | html
+| template, text?, segment_id?, topic_id?, tracking? }`), `PATCH` (taslak veya zamanlanmışken),
+`DELETE` (gönderilmiyorken), `POST /:id/preview { email? }`, `POST /:id/test { to }` (en fazla 5
+adres, konu `[Test]` ile), `POST /:id/send { scheduled_at? }`, `POST /:id/cancel`. Tekil yanıtta
+`recipients: { pending, sent, skipped, failed }` sayıları döner.
+
+- İçerik Markdown (hazır yerleşim, B5), ham HTML ya da kayıtlı şablon. Kişiye özel değişkenler:
+  `{{email}}`, `{{first_name}}`, `{{last_name}}`, `{{properties.plan}}` (ya da `{{plan}}`),
+  `{{unsubscribe_url}}`, `{{preferences_url}}`, `{{app_name}}`; olmayan değer boş ya da
+  `{{ad|yedek}}` yazar. Kayıtlı şablonda kişinin diline göre TR/EN seçilir.
+- Gönderim anında hedef kitle sabitlenir: segmentteki (segment yoksa tüm) `subscribed` kişilerden
+  konuyu alanlar. Motor her 15 saniyede bir partiler halinde, her kişiye ayrı mail kuyruğa
+  koyar; kuyrukta düşük önceliklidir (transactional önce gider) ve app'in günlük limitinin
+  `broadcast_share` yüzdesini (varsayılan %50, admin/konsoldan app başına ayarlanır, B6) aşmaz.
+  Arada çıkan kişi atlanır.
+- Her mailin altında "Abonelikten çık · Tercihleri yönet" linkleri ve `List-Unsubscribe` +
+  `List-Unsubscribe-Post` başlıkları vardır; konu verilmişse yalnız o konudan, yoksa tüm
+  bültenlerden çıkarır (B3).
+- İptal edilince sıradaki alıcılar atlanır, kuyruğa girmiş mailler yine teslim edilir.
+
 ### Tercih merkezi ve çıkış
 
 `/p/<token>` sayfası kişinin görünür konularını gösterir; seçimleri kaydeder, "hepsinden çık"

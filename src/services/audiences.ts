@@ -318,6 +318,14 @@ export class AudienceService {
       })
   }
 
+  async findContactByEmail(app: App, email: string): Promise<Contact | undefined> {
+    const [c] = await this.db
+      .select()
+      .from(contacts)
+      .where(and(eq(contacts.appId, app.id), eq(contacts.email, email.trim().toLowerCase())))
+    return c
+  }
+
   // segments
 
   async listSegments(app: App) {

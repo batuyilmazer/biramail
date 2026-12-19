@@ -433,4 +433,7 @@ export const TR: Record<string, string> = {
   'You are unsubscribed from all newsletters of {app}.': '{app} bültenlerinin hepsinden çıktın.',
   'You left "{topic}".': '"{topic}" listesinden çıktın.',
   'Your preferences are saved.': 'Tercihlerin kaydedildi.',
+  Test: 'Test',
+  'You get this email because you subscribed to {app}.':
+    'Bu maili {app} bültenine abone olduğun için alıyorsun.',
 }

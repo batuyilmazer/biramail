@@ -26,7 +26,9 @@ export async function setupTestApp(
   const { db, listen, close } = createDb(url, { max: 3 })
   await runMigrations(db)
   const blobs = new FsBlobStore(mkdtempSync(join(tmpdir(), 'biramail-blobs-')))
+  const jobs: NonNullable<Parameters<typeof createApp>[0]['jobs']> = {}
   const app = createApp({
+    jobs,
     db,
     config: {
       ADMIN_TOKEN,
@@ -87,6 +89,7 @@ export async function setupTestApp(
     db,
     request,
     admin,
+    jobs,
     reset: () =>
       db.execute(
         sql`truncate table log_events, jmap_changes, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps, passes, oauth_clients cascade`,

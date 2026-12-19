@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { Server as TlsServer } from 'node:tls'
 import { serve } from '@hono/node-server'
 import { OpsAlerter } from './alerts/alerter.js'
-import { createApp } from './app.js'
+import { type AppDeps, createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
@@ -83,9 +83,11 @@ const outboundScan =
       }
     : undefined
 
+/** Background jobs createApp builds (the broadcast engine). */
+const jobs: AppDeps['jobs'] = {}
 const server = serve(
   {
-    fetch: createApp({ db, config, logger, blobs, listen, outboundScan }).fetch,
+    fetch: createApp({ db, config, logger, blobs, listen, outboundScan, jobs }).fetch,
     port: config.PORT,
   },
   (info) => logger.info('listening', { port: info.port }),
@@ -293,6 +295,7 @@ blocklists?.start()
 
 const webhooks = new WebhookDispatcher({ db, logger })
 webhooks.start()
+const stopBroadcasts = jobs.broadcasts?.startLoop()
 
 // Expired developer passes suspend their apps (K3).
 const passes = new PassService(db)
@@ -320,6 +323,7 @@ const shutdown = (signal: string) => {
   guard.stop()
   blocklists?.stop()
   void webhooks.stop()
+  void stopBroadcasts?.()
   server.close(() => {
     void (logSink?.stop() ?? Promise.resolve()).then(() => close()).finally(() => process.exit(0))
   })

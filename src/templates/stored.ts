@@ -19,7 +19,8 @@ import { markdownToHtml, markdownToText } from './markdown.js'
  */
 
 export const TEMPLATE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
-const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\|([^}]*))?\}\}/g
+const PLACEHOLDER =
+  /\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*(?:\|([^}]*))?\}\}/g
 
 export const variantSchema = z
   .object({
@@ -125,6 +126,8 @@ export interface StoredRenderOptions {
   builtins?: Record<string, string>
   /** Small print under the layout (broadcast unsubscribe links), trusted HTML and text. */
   footer?: { html: string; text: string }
+  /** Missing variables print empty instead of failing (broadcasts: a contact without a name). */
+  lenient?: boolean
 }
 
 /** Renders stored content (a saved template or an unsaved draft). */
@@ -154,7 +157,7 @@ export function renderContent(
     text = v.text !== undefined ? fill(v.text, values, same, missing) : undefined
   }
   if (text !== undefined && opts.footer) text = `${text.trimEnd()}\n\n--\n${opts.footer.text}\n`
-  if (missing.size) {
+  if (missing.size && !opts.lenient) {
     throw new TemplateError(
       `Missing variables for ${label}: ${[...missing].join(', ')}`,
       [...missing].map((name) => ({
