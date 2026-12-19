@@ -85,6 +85,40 @@ describe('MCP server', () => {
     await client.close()
   })
 
+  it('drafts, previews, tests and schedules a broadcast with the app tools', async () => {
+    const { app, key } = await t.appWithKey('shop')
+    const client = await connect(key)
+    const tools = (await client.listTools()).tools
+    expect(tools.find((x) => x.name === 'send_broadcast')?.annotations?.destructiveHint).toBe(true)
+    await call(client, 'add_contact', { email: 'ayse@example.com', first_name: 'Ayşe' })
+    const stats = await call(client, 'contact_stats')
+    expect(stats.structuredContent).toMatchObject({ total: 1, subscribed: 1 })
+    const draft = await call(client, 'create_broadcast', {
+      name: 'News',
+      from: `news@${app.mail_domain}`,
+      subject: 'Hi {{first_name|there}}',
+      markdown: '# News',
+    })
+    const id = (draft.structuredContent as { broadcast: { id: string } }).broadcast.id
+    const preview = await call(client, 'preview_broadcast', {
+      broadcast_id: id,
+      email: 'ayse@example.com',
+    })
+    expect(preview.structuredContent?.subject).toBe('Hi Ayşe')
+    expect(
+      (await call(client, 'send_test_broadcast', { broadcast_id: id, to: 'me@example.com' }))
+        .isError,
+    ).toBeFalsy()
+    const sent = await call(client, 'send_broadcast', {
+      broadcast_id: id,
+      scheduled_at: new Date(Date.now() + 3600_000).toISOString(),
+    })
+    expect((sent.structuredContent as { broadcast: { status: string } }).broadcast.status).toBe(
+      'scheduled',
+    )
+    await client.close()
+  })
+
   it('acts as a guest within the pass with a console token', async () => {
     const { code } = await (
       await t.admin('POST', '/admin/passes', {
