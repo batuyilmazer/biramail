@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   type App,
@@ -123,5 +123,32 @@ export class WebhookService {
       .where(and(eq(webhookDeliveries.appId, app.id), eq(webhookDeliveries.webhookId, id)))
       .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
       .limit(limit)
+  }
+
+  /**
+   * Queues a finished delivery again with a fresh retry schedule (a manual "redeliver").
+   * A delivery that is still pending is only moved to now.
+   */
+  async redeliver(app: App, webhookId: string, deliveryId: string) {
+    await this.get(app, webhookId)
+    const [d] = await this.db
+      .update(webhookDeliveries)
+      .set({
+        status: 'pending',
+        attempts: sql`case when ${webhookDeliveries.status} = 'pending' then ${webhookDeliveries.attempts} else 0 end`,
+        nextAttemptAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(webhookDeliveries.appId, app.id),
+          eq(webhookDeliveries.webhookId, webhookId),
+          eq(webhookDeliveries.id, deliveryId),
+          or(isNull(webhookDeliveries.lockedUntil), lt(webhookDeliveries.lockedUntil, new Date())),
+        ),
+      )
+      .returning()
+    if (!d) throw notFound('Delivery')
+    return d
   }
 }

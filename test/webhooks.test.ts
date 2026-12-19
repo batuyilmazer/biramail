@@ -152,6 +152,29 @@ describe('event fan-out and delivery', () => {
     })
   })
 
+  it('redelivers a finished delivery with a fresh retry schedule', async () => {
+    const { key, webhook } = await setup()
+    await t.request('POST', '/v1/emails', { token: key, body: email })
+    expect(await dispatcher().tick()).toBe(1)
+    const [d] = (
+      await (await t.request('GET', `/v1/webhooks/${webhook.id}/deliveries`, { token: key })).json()
+    ).deliveries
+    const res = await t.request('POST', `/v1/webhooks/${webhook.id}/deliveries/${d.id}/retry`, {
+      token: key,
+    })
+    expect(res.status).toBe(202)
+    expect((await res.json()).delivery).toMatchObject({ id: d.id, status: 'pending', attempts: 0 })
+    expect(await dispatcher().tick()).toBe(1)
+    expect(hits).toHaveLength(2)
+
+    // Another app cannot touch it.
+    const other = await t.appWithKey('other-hooks')
+    const foreign = await t.request('POST', `/v1/webhooks/${webhook.id}/deliveries/${d.id}/retry`, {
+      token: other.key,
+    })
+    expect(foreign.status).toBe(404)
+  })
+
   it('only sends subscribed event types and skips disabled endpoints', async () => {
     const { key, webhook } = await setup(['email.bounced'])
     await t.request('POST', '/v1/emails', { token: key, body: email })
