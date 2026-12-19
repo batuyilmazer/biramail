@@ -730,9 +730,19 @@ Mail istemcileri sunucu ayarlarını kendileri bulur: Thunderbird `GET /mail/con
 `GET /mobileconfig?email=ali@bira.pizza` profili. Alan adının MTA-STS politikası
 `https://mta-sts.<alan>/.well-known/mta-sts.txt` adresinden sunulur (`MTA_STS_MODE`
 `none|testing|enforce`, varsayılan `testing`); TLS raporları `tls-reports@<ana alan>` ve
-`POST /tlsrpt` ile alınıp loglanır. Alan adı DNS listesine isteğe bağlı SRV ve
+`POST /tlsrpt` ile alınıp loglanır ve saklanır. Alan adı DNS listesine isteğe bağlı SRV ve
 `_smtp._tls` kayıtları eklendi. Giden tarafta işçi karşı alan adının MTA-STS politikasına uyar
 (`OUTBOUND_MTA_STS`, `enforce` politikada yalnız eşleşen MX ve zorunlu TLS).
+
+### DMARC ve TLS raporları
+
+`dmarc-reports@<ana alan>` DMARC toplu raporlarını (XML, gzip ya da zip ek) alır; rapor
+ayrıştırılıp `dmarc_reports` tablosuna yazılır, posta kutusuna düşmez, aynı rapor iki kez
+saklanmaz. Önerilen DMARC kayıtlarında `rua=mailto:dmarc-reports@<ana alan>` vardır; özel alan
+adlarının raporları için ana alan bir kez `*._report._dmarc.<ana alan> TXT "v=DMARC1"` yayınlar
+(`biramail dns` listeler). Panelin **Raporlar** sekmesi alan adı başına geçme oranını, gönderen
+kaynakları (kaynak IP, DKIM/SPF sonucu, mesaj sayısı; başarısızlar önce) ve gelen raporları; ayrıca
+TLS raporlarını (başarılı/başarısız oturum, hata türleri) gösterir.
 
 ### POP3
 
@@ -847,6 +857,7 @@ blob'lar silinir; veritabanında hiç mesaj yoksa blob temizliği güvenlik içi
 | `GET /admin/overview` | Panelin özet sayıları |
 | `GET /admin/accounts` | Tüm uygulamaların hesapları (`app_id`, `q`) |
 | `GET /admin/outbound` | Giden alıcılar (`app_id`, `status`, `q`, `before`) |
+| `GET /admin/reports/dmarc`, `GET /admin/reports/dmarc/:id`, `GET /admin/reports/tls` | DMARC ve TLS raporları (`days`, `domain`) |
 | `POST /admin/outbound/:id/retry`, `POST /admin/outbound/:id/cancel` | Kuyruktaki bir alıcıyı hemen dene ya da iptal et (`email.canceled` olayı); teslim sürüyorsa `409` |
 | `POST /admin/outbound/retry` | Ertelenmiş (en az bir kez denenmiş) tüm alıcıları hemen dene (`app_id`, `domain`) |
 | `GET /admin/blocklists` | Son karaliste kontrolünün sonucu (genel bakış kartı) |

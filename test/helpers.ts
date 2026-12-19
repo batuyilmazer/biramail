@@ -92,7 +92,7 @@ export async function setupTestApp(
     jobs,
     reset: () =>
       db.execute(
-        sql`truncate table log_events, jmap_changes, jmap_change_floors, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps, passes, oauth_clients cascade`,
+        sql`truncate table log_events, dmarc_reports, tls_reports, jmap_changes, jmap_change_floors, webhook_deliveries, webhooks, idempotency_keys, email_events, suppressions, outbound_recipients, outbound_messages, dkim_keys, message_mailboxes, messages, mailboxes, mail_accounts, api_keys, apps, passes, oauth_clients cascade`,
       ),
     close,
   }

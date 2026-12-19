@@ -21,6 +21,7 @@ import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { adminLogRoutes } from './routes/admin/logs.js'
 import { adminOverviewRoutes } from './routes/admin/overview.js'
 import { adminPassRoutes } from './routes/admin/passes.js'
+import { adminReportRoutes } from './routes/admin/reports.js'
 import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
 import { adminWarmupRoutes } from './routes/admin/warmup.js'
@@ -64,6 +65,7 @@ import { MessageStore } from './services/messages.js'
 import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
+import { ReportService } from './services/reports.js'
 import { SetupService } from './services/setup.js'
 import { SubscriptionService } from './services/subscriptions.js'
 import { TemplateService } from './services/templates.js'
@@ -374,6 +376,7 @@ export function createApp({
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin/warmup', adminWarmupRoutes(warmup, throttle))
+  app.route('/admin/reports', adminReportRoutes(new ReportService(db)))
   app.route('/admin', adminOverviewRoutes(db, blocklists))
 
   // Public: mail client autoconfiguration, MTA-STS policy and TLS reports.
