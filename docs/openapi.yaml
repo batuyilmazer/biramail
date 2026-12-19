@@ -1918,7 +1918,13 @@ paths:
         goes first: the budget only uses the room under the day's warm-up cap that real traffic
         leaves, then the per-seed ceiling applies. Ask again every hour.
       parameters:
-        - { name: seeds, in: query, required: false, schema: { type: integer, minimum: 0 }, description: Number of seed inboxes (default the latest report's count). }
+        - {
+            name: seeds,
+            in: query,
+            required: false,
+            schema: { type: integer, minimum: 0 },
+            description: Number of seed inboxes (default the latest report's count).,
+          }
       responses:
         "200":
           description: The budget.
@@ -1928,7 +1934,11 @@ paths:
                 type: object
                 properties:
                   cap: { type: integer, description: Daily cap of the schedule today. }
-                  real: { type: integer, description: Real delivery attempts in 24h plus real mail queued. }
+                  real:
+                    {
+                      type: integer,
+                      description: Real delivery attempts in 24h plus real mail queued.,
+                    }
                   target: { type: integer, description: What the volume setting asks for. }
                   today: { type: integer, description: Seed mails allowed today. }
                   sent_today: { type: integer }
@@ -1937,7 +1947,11 @@ paths:
                   seeding_enabled: { type: boolean }
                   per_seed_cap: { type: integer }
                   tapered: { type: boolean }
-                  tag: { type: object, properties: { name: { type: string }, value: { type: string } } }
+                  tag:
+                    {
+                      type: object,
+                      properties: { name: { type: string }, value: { type: string } },
+                    }
                   recompute_after_seconds: { type: integer }
         "403": { description: Not the base domain app. }
   /v1/warmup/reports:
