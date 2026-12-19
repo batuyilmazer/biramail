@@ -21,6 +21,8 @@ export interface SetupAnswers {
   traefikCertResolver?: string
   /** Folder that holds Traefik's acme.json, so the mail ports can use its certificates. */
   traefikAcmeDir?: string
+  /** Language of the panel and email templates (DEFAULT_LANGUAGE). */
+  language?: 'en' | 'tr'
   /** Display name (BRAND_NAME). */
   brand?: string
   /** Slug of the app that uses `<domain>` itself (BASE_DOMAIN_APP). */
@@ -66,6 +68,7 @@ export function resolveAnswers(
     traefikEntrypoint: a.traefikEntrypoint || 'websecure',
     traefikCertResolver: a.traefikCertResolver || 'letsencrypt',
     traefikAcmeDir: a.traefikAcmeDir || undefined,
+    language: a.language ?? 'en',
     brand: a.brand?.trim() || undefined,
     mainApp: a.mainApp?.trim().toLowerCase() || undefined,
     spamhausDqsKey: a.spamhausDqsKey?.trim() || undefined,
@@ -80,6 +83,7 @@ export function resolveAnswers(
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.acmeEmail))
     problems.push(`ACME email: "${r.acmeEmail}" is not an email address`)
   if (!PROXY_MODES.includes(r.proxy)) problems.push(`proxy: use one of ${PROXY_MODES.join(', ')}`)
+  if (!['en', 'tr'].includes(r.language)) problems.push('language: use en or tr')
   if (r.mainApp && !SLUG_RE.test(r.mainApp)) problems.push(`main app: "${r.mainApp}" is not a slug`)
   if (problems.length) throw new SetupError(problems)
   return r
@@ -107,7 +111,7 @@ export interface InstallFiles {
 
 export function buildInstallFiles(
   r: ResolvedAnswers,
-  existing: { compose: EnvMap; app: EnvMap; db: EnvMap },
+  existing: { compose: EnvMap; app: EnvMap; db: EnvMap; hasOverride?: boolean },
   today = new Date(),
 ): InstallFiles {
   const dbPassword = existing.db.get('POSTGRES_PASSWORD') || secret(24)
@@ -118,6 +122,8 @@ export function buildInstallFiles(
   const composeFiles = ['docker-compose.yml']
   if (r.proxy === 'caddy') composeFiles.push('compose.caddy.yml')
   if (r.proxy === 'traefik') composeFiles.push('compose.traefik.yml')
+  if (r.proxy === 'none') composeFiles.push('compose.none.yml')
+  if (existing.hasOverride) composeFiles.push('compose.override.yml')
 
   const compose: EnvSection[] = [
     {
@@ -158,6 +164,11 @@ export function buildInstallFiles(
     },
     {
       comment:
+        'IPv6 network for the mail ports (real client IPv6 addresses); off without public IPv6.',
+      keys: [['ENABLE_IPV6', r.publicIps.some((ip) => ip.includes(':')) ? 'true' : 'false']],
+    },
+    {
+      comment:
         'Spamhaus DQS key for Rspamd (free account at spamhaus.com). Empty: public mirrors only.',
       keys: [['SPAMHAUS_DQS_KEY', r.spamhausDqsKey ?? '']],
     },
@@ -170,6 +181,7 @@ export function buildInstallFiles(
         ['MAIL_BASE_DOMAIN', r.domain],
         ['BASE_DOMAIN_APP', r.mainApp],
         ['BRAND_NAME', r.brand],
+        ['DEFAULT_LANGUAGE', r.language],
         ['SMTP_HOSTNAME', r.mailHost],
         ['MAIL_CLIENT_HOST', r.mailHost],
         ['PUBLIC_API_URL', `https://${r.apiHost}`],

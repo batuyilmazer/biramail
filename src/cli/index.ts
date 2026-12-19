@@ -12,7 +12,7 @@ import { type CheckResult, runDoctor } from './doctor.js'
 import { readEnvFile } from './env-file.js'
 import { bold, createOut, dim, green, type Out, red, yellow } from './output.js'
 import { type ProxyMode, SetupError } from './plan.js'
-import { runSetup } from './setup.js'
+import { copyTemplates, runSetup } from './setup.js'
 
 const HELP = `biramail: self-hosted multi-tenant mail server
 
@@ -22,6 +22,7 @@ Commands:
   setup     Ask a few questions and write the install folder (.env, app.env, db.env, compose files)
   dns       Print the DNS records (table, BIND zone or JSON), or create them on Cloudflare
   doctor    Check DNS, reverse DNS, ports, TLS, HTTPS and blocklists
+  templates Copy this version's compose files into the install folder (old ones -> .bak)
 
 Common options:
   --dir <path>     Install folder (default: $BIRAMAIL_DIR or the current folder)
@@ -38,9 +39,11 @@ setup options (any answer given as a flag is not asked):
   --traefik-acme-dir <path>  Folder of Traefik's acme.json (mail ports reuse its certificates)
   --ip <addr>                Public IP of this server (repeatable; detected by default)
   --brand <name>             Display name instead of "biramail"
+  --language en|tr           Panel and email language (default en)
   --main-app <slug>          App that uses <domain> itself (you@<domain>)
   --spamhaus-dqs-key <key>   Free Spamhaus DQS key
   --image <ref> --tag <tag>  Container image (default ghcr.io/batuyilmazer/birapizza-mail:main)
+  --keep-templates           Do not refresh compose files that already exist
   --cloudflare-token <t>     Also create the DNS records on Cloudflare (Zone.DNS edit)
   -y, --yes                  Do not ask anything (missing answers use defaults; --domain is required)
 
@@ -68,12 +71,13 @@ const OPTIONS = {
   'traefik-acme-dir': { type: 'string' },
   ip: { type: 'string', multiple: true },
   brand: { type: 'string' },
+  language: { type: 'string' },
   'main-app': { type: 'string' },
   'spamhaus-dqs-key': { type: 'string' },
   image: { type: 'string' },
   tag: { type: 'string' },
   templates: { type: 'string' },
-  'overwrite-templates': { type: 'boolean' },
+  'keep-templates': { type: 'boolean' },
   'cloudflare-token': { type: 'string' },
   format: { type: 'string' },
   offline: { type: 'boolean' },
@@ -108,6 +112,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return await dnsCommand(values, dir, out)
       case 'doctor':
         return await doctorCommand(values, dir, out)
+      case 'templates':
+        return templatesCommand(values, dir, out)
       default:
         out.say(`Unknown command "${command}".\n`)
         out.say(HELP)
@@ -134,7 +140,7 @@ async function setupCommand(v: Values, dir: string, out: Out): Promise<number> {
       dir,
       interactive,
       templatesDir: v.templates ?? process.env.BIRAMAIL_TEMPLATES ?? '/app/install',
-      overwriteTemplates: v['overwrite-templates'],
+      keepTemplates: v['keep-templates'],
       answers: {
         domain: v.domain,
         mailHost: v['mail-host'],
@@ -147,6 +153,7 @@ async function setupCommand(v: Values, dir: string, out: Out): Promise<number> {
         traefikAcmeDir: v['traefik-acme-dir'],
         publicIps: v.ip,
         brand: v.brand,
+        language: v.language as 'en' | 'tr' | undefined,
         mainApp: v['main-app'],
         spamhausDqsKey: v['spamhaus-dqs-key'],
         image: v.image,
@@ -164,7 +171,7 @@ async function setupCommand(v: Values, dir: string, out: Out): Promise<number> {
     return 0
   }
   out.say()
-  out.say(green(`✓ Wrote ${dir}`))
+  out.say(green(`✓ Wrote ${process.env.BIRAMAIL_HOST_DIR ?? dir}`))
   for (const f of result.files) out.say(dim(`  ${f.path} (${f.status})`))
   out.say()
   if (cloudflare) printCloudflare(cloudflare, out)
@@ -176,6 +183,14 @@ async function setupCommand(v: Values, dir: string, out: Out): Promise<number> {
   result.next_steps.forEach((s, i) => {
     out.say(`  ${i + 1}. ${s}`)
   })
+  return 0
+}
+
+/** Refreshes the compose files from this image (used by `biramail update`). */
+function templatesCommand(v: Values, dir: string, out: Out): number {
+  const files = copyTemplates(dir, v.templates ?? process.env.BIRAMAIL_TEMPLATES ?? '/app/install')
+  if (out.json) out.result({ ok: true, files })
+  else for (const f of files) if (f.status !== 'unchanged') out.say(`${f.path}: ${f.status}`)
   return 0
 }
 

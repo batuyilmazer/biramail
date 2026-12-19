@@ -1,0 +1,54 @@
+# An existing Traefik (proxy=traefik): the app joins Traefik's network and gets router labels;
+# the certs service copies the mail host's certificate from Traefik's acme.json for the mail
+# listeners. Needs TRAEFIK_NETWORK, TRAEFIK_ENTRYPOINT, TRAEFIK_CERTRESOLVER and
+# TRAEFIK_ACME_DIR in .env, and a DNS record for every host name in the rule below.
+
+services:
+  app:
+    networks: [default, mail, traefik]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-proxy}
+      traefik.http.routers.biramail.rule: Host(`${API_HOST}`) || Host(`${MAIL_HOST}`)
+      traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.biramail.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.biramail.service: biramail
+      traefik.http.services.biramail.loadbalancer.server.port: "3000"
+      # Mail client discovery and MTA-STS hosts on a router of their own: Traefik asks for one
+      # certificate per router, so a missing DNS record here cannot break the API's
+      # certificate. TRAEFIK_DISCOVERY_RULE in .env overrides the hosts; a never-matching
+      # rule such as PathPrefix(`/__off__`) turns them off.
+      traefik.http.routers.biramail-discovery.rule: ${TRAEFIK_DISCOVERY_RULE:-Host(`autoconfig.${MAIL_DOMAIN}`) || Host(`autodiscover.${MAIL_DOMAIN}`) || Host(`mta-sts.${MAIL_DOMAIN}`)}
+      traefik.http.routers.biramail-discovery.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.biramail-discovery.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.biramail-discovery.service: biramail
+
+  # Copies only the mail host's certificate from acme.json (which holds every site's key)
+  # to the volume the app reads.
+  certs:
+    image: ldez/traefik-certs-dumper:v2.9.3
+    restart: unless-stopped
+    environment:
+      CERT_HOST: ${MAIL_HOST:?MAIL_HOST is not set}
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        while ! [ -e /traefik/acme.json ]; do sleep 5; done;
+        printf '%s\n' 'set -e' 'src=/tmp/dump/$$CERT_HOST' '[ -f "$$src/cert.pem" ] || exit 0'
+        'mkdir -p "/certs/$$CERT_HOST"' 'cp "$$src/cert.pem" "$$src/key.pem" "/certs/$$CERT_HOST/"'
+        'chown -R 1000:1000 "/certs/$$CERT_HOST"' 'chmod 600 "/certs/$$CERT_HOST/key.pem"' > /tmp/publish.sh;
+        exec traefik-certs-dumper file --version v2 --watch
+        --source /traefik/acme.json --dest /tmp/dump --domain-subdir=true
+        --crt-name cert --crt-ext .pem --key-name key --key-ext .pem
+        --post-hook 'sh /tmp/publish.sh'
+    volumes:
+      - ${TRAEFIK_ACME_DIR:?TRAEFIK_ACME_DIR is not set}:/traefik:ro
+      - certs:/certs
+    network_mode: none
+    mem_limit: 64m
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-proxy}
+    external: true
