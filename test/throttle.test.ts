@@ -196,6 +196,81 @@ describe('throttled delivery', () => {
     expect(throttle.o.pauseMs).toBe(15 * 60_000)
   })
 
+  it('does not try the other MX of a big provider after a rate limit', async () => {
+    const { send } = await setup()
+    await send('a@gmail.com')
+    const throttle = new Throttle(t.db)
+    const hosts: string[] = []
+    const w = new DeliveryWorker({
+      db: t.db,
+      blobs: t.blobs,
+      store: new MessageStore(t.db, t.blobs),
+      logger: silentLogger,
+      resolveMx: async () =>
+        ['gmail-smtp-in.l.google.com', 'alt1.gmail-smtp-in.l.google.com'].map((host, i) => ({
+          host,
+          priority: i * 10,
+        })),
+      helo: 'mx.example.test',
+      deliver: async (a) => {
+        hosts.push(a.host)
+        return a.recipients.map((address) => ({
+          address,
+          outcome: 'temp' as const,
+          response: '421 4.7.28 Unusual rate of unsolicited mail',
+        }))
+      },
+      throttle,
+      now: () => clock,
+    })
+    await w.tick()
+    expect(hosts).toEqual(['gmail-smtp-in.l.google.com'])
+    // One attempt: the pause is the first step (15 minutes), not doubled per MX.
+    await send('b@gmail.com')
+    await w.tick()
+    const b = (await t.db.select().from(outboundRecipients)).find(
+      (r) => r.address === 'b@gmail.com',
+    )
+    expect(b?.nextAttemptAt.getTime()).toBe(clock.getTime() + 15 * 60_000)
+  })
+
+  it('tries the next MX of a small receiver but backs off once', async () => {
+    const { send } = await setup()
+    await send('a@example.org')
+    const throttle = new Throttle(t.db)
+    const hosts: string[] = []
+    const w = new DeliveryWorker({
+      db: t.db,
+      blobs: t.blobs,
+      store: new MessageStore(t.db, t.blobs),
+      logger: silentLogger,
+      resolveMx: async () =>
+        ['mx1.example.org', 'mx2.example.org', 'mx3.example.org'].map((host, i) => ({
+          host,
+          priority: i * 10,
+        })),
+      helo: 'mx.example.test',
+      deliver: async (a) => {
+        hosts.push(a.host)
+        return a.recipients.map((address) => ({
+          address,
+          outcome: 'temp' as const,
+          response: '421 4.7.0 Slow down',
+        }))
+      },
+      throttle,
+      now: () => clock,
+    })
+    await w.tick()
+    expect(hosts).toHaveLength(3)
+    await send('b@example.org')
+    await w.tick()
+    const b = (await t.db.select().from(outboundRecipients)).find(
+      (r) => r.address === 'b@example.org',
+    )
+    expect(b?.nextAttemptAt.getTime()).toBe(clock.getTime() + 15 * 60_000)
+  })
+
   it('pauses only the recipient domain of a small receiver', async () => {
     const { send } = await setup()
     await send('a@example.org')

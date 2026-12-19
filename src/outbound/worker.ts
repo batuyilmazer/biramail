@@ -20,7 +20,7 @@ import { recordEmailEvents } from '../webhooks/events.js'
 import type { MtaStsResolver } from './mta-sts.js'
 import { type MxResolver, NoMxError } from './mx.js'
 import { type DeliveryAttempt, deliverToHost, type RecipientResult } from './smtp-client.js'
-import { isBlockReply, providerOf, type Throttle } from './throttle.js'
+import { isBlockReply, isRateLimitReply, providerOf, type Throttle } from './throttle.js'
 
 /** Seconds to wait after the n-th failed attempt; the last value repeats. */
 export const RETRY_SCHEDULE = [60, 300, 900, 1800, 3600, 7200, 14_400, 28_800]
@@ -260,43 +260,54 @@ export class DeliveryWorker {
           ipv4Only: this.o.ipv4Only,
           requireTls: sts.enforce,
         })
-        const signal = this.o.throttle?.report(
-          provider,
-          results.map((r) => r.response),
-          this.now(),
-          first.domain,
+        // A big provider rate-limits or blocks our IP, not one of its hosts: its other MX would
+        // only answer the same and each refusal would double the pause again.
+        if (
+          provider !== 'other' &&
+          results.some((r) => isRateLimitReply(r.response) || isBlockReply(r.response))
         )
-        if (signal === 'blocked' || results.some((r) => isBlockReply(r.response))) {
-          const response = results.find((r) => isBlockReply(r.response))?.response.slice(0, 300)
-          this.o.logger.warn('outbound blocked by receiver (IP/domain reputation)', {
-            app_id: message.appId,
-            provider,
-            recipient_domain: first.domain,
-            mx: h.host,
-            response,
-          })
-          const who = provider === 'other' ? first.domain : provider
-          void this.o.alerter?.send({
-            title: tf('IP blocked: {who}', { who }),
-            message:
-              tf('{host} refused for reputation: {response}.', {
-                host: h.host,
-                response: response ?? '',
-              }) +
-              (this.o.throttle
-                ? ` ${tf('Sending to {who} waits {hours} hours.', {
-                    who,
-                    hours: Math.round(this.o.throttle.o.maxPauseMs / 3600_000),
-                  })}`
-                : ''),
-            priority: 'urgent',
-            tags: ['no_entry'],
-            key: `block:${who}`,
-            repeatMs: 6 * 3600_000,
-          })
-        }
+          break
         // Try the next MX only when this one could not be reached or answered 4xx for everyone.
         if (results.some((r) => r.outcome !== 'temp')) break
+      }
+      // One report per delivery attempt, so a pause grows once per attempt and not once per MX.
+      const signal =
+        mxHost === null
+          ? null
+          : this.o.throttle?.report(
+              provider,
+              results.map((r) => r.response),
+              this.now(),
+              first.domain,
+            )
+      if (signal === 'blocked' || results.some((r) => isBlockReply(r.response))) {
+        const response = results.find((r) => isBlockReply(r.response))?.response.slice(0, 300)
+        this.o.logger.warn('outbound blocked by receiver (IP/domain reputation)', {
+          app_id: message.appId,
+          provider,
+          recipient_domain: first.domain,
+          mx: mxHost,
+          response,
+        })
+        const who = provider === 'other' ? first.domain : provider
+        void this.o.alerter?.send({
+          title: tf('IP blocked: {who}', { who }),
+          message:
+            tf('{host} refused for reputation: {response}.', {
+              host: mxHost ?? first.domain,
+              response: response ?? '',
+            }) +
+            (this.o.throttle
+              ? ` ${tf('Sending to {who} waits {hours} hours.', {
+                  who,
+                  hours: Math.round(this.o.throttle.o.maxPauseMs / 3600_000),
+                })}`
+              : ''),
+          priority: 'urgent',
+          tags: ['no_entry'],
+          key: `block:${who}`,
+          repeatMs: 6 * 3600_000,
+        })
       }
     } catch (err) {
       const perm = err instanceof NoMxError
