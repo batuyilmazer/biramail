@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { featurePatchSchema } from '../lib/features.js'
+import { publicUrlSchema } from '../lib/safe-http.js'
 import { createPassSchema, updatePassSchema } from '../services/passes.js'
 import { setupInputSchema } from '../services/setup.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
@@ -190,7 +191,7 @@ function managerTools(scope: 'admin' | 'guest') {
     create_webhook: define({
       description: 'Create a signed webhook for an app; returns its secret once.',
       input: appId.extend({
-        url: z.url().max(2000),
+        url: publicUrlSchema,
         events: z.array(z.enum(WEBHOOK_EVENTS)).min(1),
       }),
       run: ({ app_id, ...body }, call) => call('POST', tenant(app_id, '/webhooks'), body),
@@ -405,7 +406,7 @@ function appTools() {
     }),
     create_webhook: define({
       description: 'Create a signed webhook; returns its secret once.',
-      input: z.object({ url: z.url().max(2000), events: z.array(z.enum(WEBHOOK_EVENTS)).min(1) }),
+      input: z.object({ url: publicUrlSchema, events: z.array(z.enum(WEBHOOK_EVENTS)).min(1) }),
       run: (a, call) => call('POST', '/webhooks', a),
     }),
     delete_webhook: define({

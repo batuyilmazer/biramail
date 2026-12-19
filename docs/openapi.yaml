@@ -739,7 +739,13 @@ paths:
               type: object
               required: [url, events]
               properties:
-                url: { type: string, format: uri }
+                url:
+                  type: string
+                  format: uri
+                  maxLength: 2000
+                  description: >-
+                    Public http(s) URL. Loopback, private, link-local and internal host names
+                    are refused (422), and deliveries never connect to such addresses.
                 events:
                   {
                     type: array,
