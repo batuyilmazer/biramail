@@ -42,7 +42,7 @@ setup options (any answer given as a flag is not asked):
   --language en|tr           Panel and email language (default en)
   --main-app <slug>          App that uses <domain> itself (you@<domain>)
   --spamhaus-dqs-key <key>   Free Spamhaus DQS key
-  --image <ref> --tag <tag>  Container image (default ghcr.io/batuyilmazer/birapizza-mail:main)
+  --image <ref> --tag <tag>  Container image (default ghcr.io/batuyilmazer/biramail:main)
   --keep-templates           Do not refresh compose files that already exist
   --cloudflare-token <t>     Also create the DNS records on Cloudflare (Zone.DNS edit)
   -y, --yes                  Do not ask anything (missing answers use defaults; --domain is required)

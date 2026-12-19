@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please do not open a public issue. Report it privately through GitHub's
-[security advisory form](https://github.com/batuyilmazer/birapizza-mail/security/advisories/new).
+[security advisory form](https://github.com/batuyilmazer/biramail/security/advisories/new).
 Include what is affected, how to reproduce it, and the impact you expect.
 
 You should get an answer within a week. Once a fix is released, the advisory is published with

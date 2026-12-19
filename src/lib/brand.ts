@@ -7,7 +7,7 @@
 export const PRODUCT = 'biramail'
 
 /** Source code and documentation of the project. */
-export const PROJECT_URL = 'https://github.com/batuyilmazer/birapizza-mail'
+export const PROJECT_URL = 'https://github.com/batuyilmazer/biramail'
 export const DOCS_URL = `${PROJECT_URL}/tree/main/docs`
 
 /** TypeScript SDK package and its client class, as shown in generated snippets. */

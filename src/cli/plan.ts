@@ -36,7 +36,7 @@ export interface SetupAnswers {
   tag?: string
 }
 
-export const DEFAULT_IMAGE = 'ghcr.io/batuyilmazer/birapizza-mail'
+export const DEFAULT_IMAGE = 'ghcr.io/batuyilmazer/biramail'
 export const DEFAULT_TAG = 'main'
 
 /** Where the app reads the mail TLS certificate (filled by the certs service of either proxy). */
