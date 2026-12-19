@@ -179,13 +179,13 @@ biramail-only codes you may see: `feature_disabled` (403, the operator turned a 
 - `GET /v1/emails` pages with `next_cursor` / `cursor` instead of `has_more`.
 - `last_event` can also be `queued`, `deferred`, `canceled` or `expired`, and `GET /v1/emails/:id`
   adds per-recipient status under `recipients`.
+- Contacts, segments, topics and broadcasts exist with one audience per app (no audience ids)
+  and `{{first_name}}`-style placeholders. See [Newsletters](newsletters.md#coming-from-resend).
 - Domains: `/v1/domains` takes `{ "domain" }` and verifies by TXT record. Its shape differs from
   Resend's domains API.
 
 **Not available (yet)**
 
-- Audiences, contacts, segments, topics and broadcasts. A newsletter/mailing-list feature is
-  planned. For now, `unsubscribe: true` on a send adds one-click List-Unsubscribe headers.
 - API key management through the app API. Keys are created by the operator (console or
   `POST /admin/apps/:id/keys`).
 - Resend's SMTP relay with an API key as password. biramail's SMTP submission (587/465) signs in

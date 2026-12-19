@@ -522,7 +522,7 @@ HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları
 | --- | --- | --- |
 | `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
 | `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
-| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler |
+| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler, kişiler, konular, segmentler, bültenler (`send_broadcast` yıkıcı işaretli) |
 
 Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
 araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,

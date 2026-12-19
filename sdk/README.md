@@ -26,6 +26,12 @@ await mail.emails.cancel(id)       // scheduled emails
 await mail.accounts.create({ localPart: 'ali' })
 await mail.webhooks.create({ url: 'https://app.example.com/hook', events: ['email.delivered', 'email.bounced'] })
 
+// Newsletters (feature `audiences`)
+await mail.contacts.create({ email: 'jane@example.org', firstName: 'Jane', doubleOptIn: true })
+const { data: b } = await mail.broadcasts.create({ name: 'December', from, subject: 'News', markdown: '# Hello {{first_name|there}}' })
+await mail.broadcasts.send(b!.broadcast.id, { scheduledAt: new Date('2027-01-05T09:00:00Z') })
+await mail.templates.create({ name: 'order_shipped', subject: 'On its way', markdown: '...' })
+
 // In your webhook receiver (with the raw body):
 const event = verifyWebhook(rawBody, req.headers, process.env.BIRAMAIL_WEBHOOK_SECRET!)
 ```

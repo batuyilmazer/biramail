@@ -223,6 +223,8 @@ Common codes:
 - **Mailboxes**: `POST /v1/accounts` opens a real mailbox that receives mail and works with IMAP,
   POP3, JMAP and SMTP submission.
 - **Custom domains**: `POST /v1/domains` returns the DNS records to send from your own domain.
+- **Stored templates and newsletters**: save your own templates, keep subscribers and send
+  broadcasts; see [Newsletters and templates](newsletters.md).
 - **Scheduling, TTL, tracking**: `scheduled_at`, `ttl` and `tracking` on `POST /v1/emails`.
 
 The full reference is the [OpenAPI spec](openapi.yaml). Feature details are in the main
