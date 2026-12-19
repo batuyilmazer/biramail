@@ -13,6 +13,7 @@ import type { Logger } from './lib/logger.js'
 import { parseWith } from './lib/validation.js'
 import { mcpRoutes } from './mcp/server.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
+import type { BlocklistStatus } from './outbound/blocklist.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import type { Throttle } from './outbound/throttle.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
@@ -105,6 +106,8 @@ export interface AppDeps {
   warmup?: WarmupService
   /** The delivery worker's throttle, for the panel's list of paused receivers. */
   throttle?: Throttle
+  /** Blocklist monitor, for the panel's blocklist card (absent without OUTBOUND_IPS). */
+  blocklists?: { status(): BlocklistStatus | null }
   /** Background jobs created by the app; filled in by createApp (index.ts starts them, tests tick them). */
   jobs?: { broadcasts?: BroadcastService }
 }
@@ -125,6 +128,7 @@ export function createApp({
   jobs,
   warmup: warmupDep,
   throttle,
+  blocklists,
 }: AppDeps) {
   setBaseDomain(config.MAIL_BASE_DOMAIN)
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
@@ -373,7 +377,7 @@ export function createApp({
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin/warmup', adminWarmupRoutes(warmup, throttle))
   app.route('/admin/reports', adminReportRoutes(new ReportService(db)))
-  app.route('/admin', adminOverviewRoutes(db))
+  app.route('/admin', adminOverviewRoutes(db, blocklists))
 
   // Public: mail client autoconfiguration, MTA-STS policy and TLS reports.
   const mailHost = config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN

@@ -2,10 +2,16 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PANEL_JS } from '../src/admin/assets.js'
 import { AdminSessions } from '../src/admin/session.js'
-import { outboundMessages, outboundRecipients, suppressions } from '../src/db/schema.js'
+import {
+  emailEvents,
+  outboundMessages,
+  outboundRecipients,
+  suppressions,
+} from '../src/db/schema.js'
 import { ADMIN_TOKEN, setupTestApp } from './helpers.js'
 
 let t: Awaited<ReturnType<typeof setupTestApp>>
@@ -110,6 +116,62 @@ describe('admin panel', () => {
 })
 
 describe('admin overview API', () => {
+  it('retries and cancels queued recipients', async () => {
+    const { app } = await t.appWithKey('queue-ops')
+    const [msg] = await t.db
+      .insert(outboundMessages)
+      .values({ appId: app.id, mailFrom: 'a@queue-ops.mail.example.test', blobId: 'x', size: 1 })
+      .returning()
+    if (!msg) throw new Error('insert failed')
+    const later = new Date(Date.now() + 3_600_000)
+    const [deferred, other, done, locked] = await t.db
+      .insert(outboundRecipients)
+      .values([
+        {
+          messageId: msg.id,
+          address: 'a@gmail.test',
+          domain: 'gmail.test',
+          attempts: 2,
+          nextAttemptAt: later,
+        },
+        {
+          messageId: msg.id,
+          address: 'b@yahoo.test',
+          domain: 'yahoo.test',
+          attempts: 1,
+          nextAttemptAt: later,
+        },
+        { messageId: msg.id, address: 'c@x.test', domain: 'x.test', status: 'delivered' },
+        { messageId: msg.id, address: 'd@x.test', domain: 'x.test', lockedUntil: later },
+      ])
+      .returning()
+    if (!deferred || !other || !done || !locked) throw new Error('insert failed')
+
+    const retry = await t.admin('POST', `/admin/outbound/${deferred.id}/retry`)
+    expect(retry.status).toBe(200)
+    const [r1] = await t.db
+      .select()
+      .from(outboundRecipients)
+      .where(eq(outboundRecipients.id, deferred.id))
+    expect(r1?.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now())
+
+    expect((await t.admin('POST', `/admin/outbound/${done.id}/retry`)).status).toBe(409)
+    expect((await t.admin('POST', `/admin/outbound/${locked.id}/cancel`)).status).toBe(409)
+
+    const all = await (await t.admin('POST', '/admin/outbound/retry?domain=yahoo.test')).json()
+    expect(all.retried).toBe(1)
+
+    const cancel = await t.admin('POST', `/admin/outbound/${other.id}/cancel`)
+    expect(await cancel.json()).toMatchObject({ status: 'canceled' })
+    const events = await t.db.select().from(emailEvents).where(eq(emailEvents.messageId, msg.id))
+    expect(events.map((e) => e.type)).toContain('canceled')
+  })
+
+  it('reports blocklist monitoring as off without a monitor', async () => {
+    const b = await (await t.admin('GET', '/admin/blocklists')).json()
+    expect(b).toEqual({ enabled: false, status: null })
+  })
+
   it('summarizes apps, accounts, queue and suppressions, and lists them across apps', async () => {
     const { app, key } = await t.appWithKey('overview-app')
     const acc = await t.request('POST', '/v1/accounts', {

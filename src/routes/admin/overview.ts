@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, ilike, lt, or, type SQL, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gte, ilike, isNull, lt, or, type SQL, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Db } from '../../db/client.js'
@@ -13,6 +13,8 @@ import {
 } from '../../db/schema.js'
 import { ApiError } from '../../lib/errors.js'
 import { parseWith } from '../../lib/validation.js'
+import type { BlocklistStatus } from '../../outbound/blocklist.js'
+import { recordEmailEvents } from '../../webhooks/events.js'
 
 const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
 
@@ -33,6 +35,11 @@ const OutboundQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
 })
 
+const RetryAllQuery = z.object({
+  app_id: z.uuid().optional(),
+  domain: z.string().trim().toLowerCase().min(1).max(253).optional(),
+})
+
 const SuppressionQuery = z.object({
   app_id: z.uuid().optional(),
   q: z.string().trim().min(1).max(200).optional(),
@@ -42,10 +49,94 @@ const SuppressionQuery = z.object({
 /**
  * Read-mostly operator views across all apps, for the admin panel:
  * `GET /admin/overview`, `/admin/accounts`, `/admin/outbound`, `/admin/suppressions`,
- * and `DELETE /admin/suppressions/:appId/:address`.
+ * `DELETE /admin/suppressions/:appId/:address`, queue actions
+ * (`POST /admin/outbound/:id/retry|cancel`, `POST /admin/outbound/retry`) and
+ * `GET /admin/blocklists`.
  */
-export function adminOverviewRoutes(db: Db) {
+export function adminOverviewRoutes(db: Db, blocklists?: { status(): BlocklistStatus | null }) {
+  /** A queued recipient that no worker holds right now (404/409 otherwise). */
+  const idleQueued = async (id: string) => {
+    const [r] = await db.select().from(outboundRecipients).where(eq(outboundRecipients.id, id))
+    if (!r) throw new ApiError(404, 'not_found', 'Recipient not found')
+    if (r.status !== 'queued') {
+      throw new ApiError(409, 'not_queued', `Recipient is ${r.status}, not queued`)
+    }
+    if (r.lockedUntil && r.lockedUntil > new Date()) {
+      throw new ApiError(409, 'in_progress', 'Delivery is in progress; try again shortly')
+    }
+    return r
+  }
+  const notLocked = or(
+    isNull(outboundRecipients.lockedUntil),
+    lt(outboundRecipients.lockedUntil, sql`now()`),
+  ) as SQL
   return new Hono()
+    .get('/blocklists', (c) =>
+      c.json({ enabled: Boolean(blocklists), status: blocklists?.status() ?? null }),
+    )
+    .post('/outbound/retry', async (c) => {
+      // Deferred recipients (tried at least once, so never a scheduled one) of an app or a
+      // domain are tried on the worker's next tick.
+      const q = parseWith(RetryAllQuery, c.req.query())
+      const where: SQL[] = [eq(outboundRecipients.status, 'queued'), notLocked]
+      if (q.domain) where.push(eq(outboundRecipients.domain, q.domain))
+      if (q.app_id) {
+        where.push(
+          sql`${outboundRecipients.messageId} in (select ${outboundMessages.id} from ${outboundMessages} where ${outboundMessages.appId} = ${q.app_id})`,
+        )
+      }
+      const rows = await db
+        .update(outboundRecipients)
+        .set({ nextAttemptAt: new Date(), updatedAt: new Date() })
+        .where(and(...where, sql`${outboundRecipients.attempts} > 0`))
+        .returning({ id: outboundRecipients.id })
+      return c.json({ retried: rows.length })
+    })
+    .post('/outbound/:id/retry', async (c) => {
+      const r = await idleQueued(parseWith(z.uuid(), c.req.param('id')))
+      await db
+        .update(outboundRecipients)
+        .set({ nextAttemptAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(outboundRecipients.id, r.id), eq(outboundRecipients.status, 'queued')))
+      return c.json({ id: r.id, status: 'queued', next_attempt_at: new Date().toISOString() })
+    })
+    .post('/outbound/:id/cancel', async (c) => {
+      const r = await idleQueued(parseWith(z.uuid(), c.req.param('id')))
+      const [message] = await db
+        .select({ appId: outboundMessages.appId })
+        .from(outboundMessages)
+        .where(eq(outboundMessages.id, r.messageId))
+      const done = await db.transaction(async (tx) => {
+        const rows = await tx
+          .update(outboundRecipients)
+          .set({
+            status: 'canceled',
+            updatedAt: new Date(),
+            lastResponse: 'Canceled by the operator',
+          })
+          .where(
+            and(
+              eq(outboundRecipients.id, r.id),
+              eq(outboundRecipients.status, 'queued'),
+              notLocked,
+            ),
+          )
+          .returning({ address: outboundRecipients.address })
+        if (rows.length && message) {
+          await recordEmailEvents(tx, [
+            {
+              appId: message.appId,
+              messageId: r.messageId,
+              recipient: r.address,
+              type: 'canceled',
+            },
+          ])
+        }
+        return rows.length > 0
+      })
+      if (!done) throw new ApiError(409, 'in_progress', 'Delivery started; try again shortly')
+      return c.json({ id: r.id, status: 'canceled' })
+    })
     .get('/overview', async (c) => {
       const since = new Date(Date.now() - 86_400_000)
       const [

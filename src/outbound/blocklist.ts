@@ -20,6 +20,17 @@ export interface BlocklistHit {
   codes: string[]
 }
 
+/** Result of the last check, for the admin panel. */
+export interface BlocklistStatus {
+  checked_at: string
+  queries: number
+  failed: number
+  hits: BlocklistHit[]
+  ips: string[]
+  domains: string[]
+  spamhaus: boolean
+}
+
 export type Resolve4 = (name: string) => Promise<string[]>
 
 export interface BlocklistOptions {
@@ -56,6 +67,7 @@ export function reverseIp(ip: string): string {
 export class BlocklistMonitor {
   private timer: NodeJS.Timeout | null = null
   private readonly resolve4: Resolve4
+  private last: BlocklistStatus | null = null
 
   constructor(
     private readonly o: BlocklistOptions,
@@ -78,6 +90,11 @@ export class BlocklistMonitor {
   stop(): void {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+  }
+
+  /** The last finished check; null before the first one. */
+  status(): BlocklistStatus | null {
+    return this.last
   }
 
   /** The queries to make: `[list name, target, DNS name]`. */
@@ -148,6 +165,15 @@ export class BlocklistMonitor {
       })
     }
     const queries = this.queries().length
+    this.last = {
+      checked_at: new Date().toISOString(),
+      queries,
+      failed,
+      hits,
+      ips: this.o.ips,
+      domains: this.o.dqsKey ? this.o.domains : [],
+      spamhaus: Boolean(this.o.dqsKey),
+    }
     // A failed query (SERVFAIL, refused key) is not evidence of a clean result.
     if (hits.length === 0 && failed === 0) this.logger.info('blocklist check clean', { queries })
     else if (hits.length === 0) this.logger.warn('blocklist check incomplete', { queries, failed })

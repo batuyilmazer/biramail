@@ -1732,6 +1732,28 @@ paths:
                         created_at: { type: string, format: date-time }
                         payload: { $ref: "#/components/schemas/WebhookPayload" }
 
+  /v1/webhooks/{id}/deliveries/{deliveryId}/retry:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: deliveryId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: retryWebhookDelivery
+      tags: [Webhooks]
+      summary: Redeliver an event
+      description: >-
+        Queues the delivery again. A finished (succeeded or failed) delivery starts a fresh
+        retry schedule; a pending one is only moved to now.
+      responses:
+        "202":
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivery: { type: object }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/domains:
     post:
       operationId: createDomain

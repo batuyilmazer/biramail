@@ -63,6 +63,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET/PATCH/DELETE | `/v1/webhooks/:id` | app anahtarı | Detay, `{ url?, events?, enabled? }`, sil |
 | POST | `/v1/webhooks/:id/rotate-secret` | app anahtarı | Yeni imza anahtarı |
 | GET | `/v1/webhooks/:id/deliveries?limit=` | app anahtarı | Son gönderimler, durum ve hata ile |
+| POST | `/v1/webhooks/:id/deliveries/:deliveryId/retry` | app anahtarı | Gönderimi yeniden sıraya al (bitmiş olanlar yeni deneme takvimiyle başlar) |
 | POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at?, send? }` → `code` bir kez döner |
 | GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
 | GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
@@ -857,6 +858,9 @@ blob'lar silinir; veritabanında hiç mesaj yoksa blob temizliği güvenlik içi
 | `GET /admin/accounts` | Tüm uygulamaların hesapları (`app_id`, `q`) |
 | `GET /admin/outbound` | Giden alıcılar (`app_id`, `status`, `q`, `before`) |
 | `GET /admin/reports/dmarc`, `GET /admin/reports/dmarc/:id`, `GET /admin/reports/tls` | DMARC ve TLS raporları (`days`, `domain`) |
+| `POST /admin/outbound/:id/retry`, `POST /admin/outbound/:id/cancel` | Kuyruktaki bir alıcıyı hemen dene ya da iptal et (`email.canceled` olayı); teslim sürüyorsa `409` |
+| `POST /admin/outbound/retry` | Ertelenmiş (en az bir kez denenmiş) tüm alıcıları hemen dene (`app_id`, `domain`) |
+| `GET /admin/blocklists` | Son karaliste kontrolünün sonucu (genel bakış kartı) |
 | `GET /admin/suppressions`, `DELETE /admin/suppressions/:appId/:address` | Engel listesi |
 
 ## Geliştirme
