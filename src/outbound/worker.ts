@@ -161,17 +161,17 @@ export class DeliveryWorker {
       update ${outboundRecipients}
       set locked_until = ${now}::timestamptz + make_interval(secs => ${LEASE_SECONDS})
       where id in (
-        select id from ${outboundRecipients}
-        where status = 'queued'
-          and next_attempt_at <= ${now}::timestamptz
-          and (locked_until is null or locked_until < ${now}::timestamptz)
-          and not exists (
-            select 1 from ${outboundMessages} m join ${apps} a on a.id = m.app_id
-            where m.id = ${outboundRecipients}.message_id and a.sending_paused_at is not null
-          )
-        order by next_attempt_at
+        select r.id from ${outboundRecipients} r
+        join ${outboundMessages} m on m.id = r.message_id
+        join ${apps} a on a.id = m.app_id
+        where r.status = 'queued'
+          and r.next_attempt_at <= ${now}::timestamptz
+          and (r.locked_until is null or r.locked_until < ${now}::timestamptz)
+          and a.sending_paused_at is null
+        -- Transactional mail (priority 0) before broadcasts (decision B6).
+        order by m.priority, r.next_attempt_at
         limit ${this.o.batchSize}
-        for update skip locked
+        for update of r skip locked
       )
       returning id`)
     const ids = [...rows].map((r) => r.id)

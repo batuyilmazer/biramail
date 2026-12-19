@@ -41,6 +41,8 @@ tags:
     description: Subscription preferences contacts choose (feature `audiences`).
   - name: Segments
     description: Groups of contacts a broadcast goes to (feature `audiences`).
+  - name: Broadcasts
+    description: Newsletters to a segment and topic, sent at low priority within the app's broadcast share (feature `audiences`).
   - name: Forms
     description: Public signup forms with double opt-in, and the preference center (feature `audiences`).
   - name: Accounts
@@ -1284,6 +1286,192 @@ paths:
         "204": { description: Removed (a contact matching the filter stays a member). }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/broadcasts:
+    get:
+      operationId: listBroadcasts
+      tags: [Broadcasts]
+      summary: List broadcasts
+      responses:
+        "200":
+          description: Newest first (at most 200).
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Broadcast" } } },
+                }
+    post:
+      operationId: createBroadcast
+      tags: [Broadcasts]
+      summary: Create a broadcast draft
+      description: |
+        Content is one of `markdown` (ready layout), `html` or `template` (a stored template;
+        its subject is used unless `subject` is given). Per contact: `{{email}}`,
+        `{{first_name}}`, `{{last_name}}`, `{{properties.<name>}}` (also `{{<name>}}`),
+        `{{unsubscribe_url}}`, `{{preferences_url}}`, `{{app_name}}`; missing values print empty
+        or the `{{name|fallback}}`. Every mail gets a footer with unsubscribe and preference
+        links and `List-Unsubscribe` one-click headers (leaves the topic when the broadcast has
+        one, else all broadcasts).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/BroadcastInput" }
+                - { type: object, required: [name, from] }
+      responses:
+        "201":
+          description: The draft.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties: { broadcast: { $ref: "#/components/schemas/Broadcast" } },
+                }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/broadcasts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getBroadcast
+      tags: [Broadcasts]
+      summary: Get a broadcast with recipient counts
+      responses:
+        "200":
+          description: The broadcast.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties: { broadcast: { $ref: "#/components/schemas/Broadcast" } },
+                }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateBroadcast
+      tags: [Broadcasts]
+      summary: Change a draft or scheduled broadcast
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BroadcastInput" }
+      responses:
+        "200": { description: The changed broadcast. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`broadcast_started`: it is sending, sent or canceled." }
+    delete:
+      operationId: deleteBroadcast
+      tags: [Broadcasts]
+      summary: Delete a broadcast that is not sending
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`broadcast_started`: cancel it first." }
+  /v1/broadcasts/{id}/preview:
+    post:
+      operationId: previewBroadcast
+      tags: [Broadcasts]
+      summary: Render for one contact without sending
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              {
+                type: object,
+                properties:
+                  {
+                    email:
+                      {
+                        type: string,
+                        format: email,
+                        description: "A contact to render for; a stand-in without one.",
+                      },
+                  },
+              }
+      responses:
+        "200": { $ref: "#/components/responses/RenderedEmail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/broadcasts/{id}/test:
+    post:
+      operationId: testBroadcast
+      tags: [Broadcasts]
+      summary: Send a test to up to 5 addresses
+      description: "Subject prefixed with `[Test]`; personalised as the address's contact when it is one. Counts toward the daily limit."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to:
+                  oneOf:
+                    - { type: string, format: email }
+                    - { type: array, maxItems: 5, items: { type: string, format: email } }
+      responses:
+        "200":
+          description: The test emails.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    {
+                      data:
+                        {
+                          type: array,
+                          items:
+                            { type: object, properties: { id: { type: string, format: uuid } } },
+                        },
+                    },
+                }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/broadcasts/{id}/send:
+    post:
+      operationId: sendBroadcast
+      tags: [Broadcasts]
+      summary: Send now or schedule
+      description: |
+        At `scheduled_at` (now when missing or past; at most 30 days ahead) the audience is fixed:
+        `subscribed` contacts of the segment (all contacts without one) that get the topic. The
+        engine then queues personalised mails in batches at low priority (transactional mail
+        goes first), within `broadcast_share` percent of the app's daily limit (default 50).
+        Contacts who leave meanwhile are skipped.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              { type: object, properties: { scheduled_at: { type: string, format: date-time } } }
+      responses:
+        "200": { description: "The broadcast, now `scheduled`." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`broadcast_started`." }
+  /v1/broadcasts/{id}/cancel:
+    post:
+      operationId: cancelBroadcast
+      tags: [Broadcasts]
+      summary: Cancel a scheduled or sending broadcast
+      description: Recipients not reached yet are skipped; mail already queued is still delivered.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: The canceled broadcast with counts. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`not_cancelable`." }
+
   /v1/forms:
     get:
       operationId: listForms
@@ -2227,6 +2415,67 @@ components:
         contact_count: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    BroadcastInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 200 }
+        from:
+          {
+            type: string,
+            description: "An address of the app, optionally with a name: `News <news@shop.example.com>`.",
+          }
+        reply_to:
+          oneOf:
+            - { type: string }
+            - { type: array, maxItems: 5, items: { type: string } }
+        subject: { type: string, maxLength: 500 }
+        preview_text:
+          {
+            type: [string, "null"],
+            maxLength: 300,
+            description: "Hidden preheader shown in inbox lists.",
+          }
+        markdown: { type: string }
+        html: { type: string }
+        text:
+          {
+            type: [string, "null"],
+            description: "Plain-text part; derived from the body when missing.",
+          }
+        template: { type: string, description: "Name or id of a stored template." }
+        segment_id: { type: [string, "null"], format: uuid, description: "null: all contacts." }
+        topic_id:
+          {
+            type: [string, "null"],
+            format: uuid,
+            description: "Only contacts who get this topic; unsubscribe links leave it.",
+          }
+        tracking:
+          type: object
+          properties: { opens: { type: boolean }, clicks: { type: boolean } }
+    Broadcast:
+      allOf:
+        - { $ref: "#/components/schemas/BroadcastInput" }
+        - type: object
+          properties:
+            object: { type: string, enum: [broadcast] }
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [draft, scheduled, sending, sent, canceled] }
+            scheduled_at: { type: [string, "null"], format: date-time }
+            started_at: { type: [string, "null"], format: date-time }
+            completed_at: { type: [string, "null"], format: date-time }
+            canceled_at: { type: [string, "null"], format: date-time }
+            recipient_count: { type: integer }
+            recipients:
+              type: object
+              description: "In single-broadcast answers."
+              properties:
+                pending: { type: integer }
+                sent: { type: integer }
+                skipped: { type: integer }
+                failed: { type: integer }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
     FormInput:
       type: object
       properties:

@@ -37,6 +37,7 @@ const UpdateAppBody = z
     name: nameSchema.optional(),
     features: featurePatchSchema.optional(),
     daily_send_limit: z.number().int().min(0).max(1_000_000).optional(),
+    broadcast_share: z.number().int().min(0).max(100).optional(),
     max_accounts: z.number().int().min(0).max(1_000_000).nullable().optional(),
     base_domain_access: z.boolean().optional(),
   })
@@ -180,6 +181,7 @@ export function consoleApiRoutes(deps: {
       name: body.name,
       features: body.features,
       dailySendLimit: body.daily_send_limit,
+      broadcastShare: body.broadcast_share,
       maxAccounts: body.max_accounts,
       baseDomainAccess: body.base_domain_access,
     })

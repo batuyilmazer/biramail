@@ -34,6 +34,7 @@ import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
 import { v1SegmentRoutes, v1TopicRoutes } from './routes/v1/audiences.js'
+import { v1BroadcastRoutes } from './routes/v1/broadcasts.js'
 import { v1CatchAllRoutes } from './routes/v1/catch-all.js'
 import { v1ContactRoutes } from './routes/v1/contacts.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
@@ -48,6 +49,7 @@ import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
 import { AudienceService } from './services/audiences.js'
 import { BaseAddressService } from './services/base-addresses.js'
+import { BroadcastService } from './services/broadcasts.js'
 import { CatchAllService } from './services/catch-all.js'
 import { ContactService } from './services/contacts.js'
 import { type DomainResolver, DomainService } from './services/domains.js'
@@ -93,6 +95,8 @@ export interface AppDeps {
   outboundScan?: OutboundScanOptions
   /** MCP OAuth state (tests replace the CIMD fetcher through it). */
   oauthService?: OAuthService
+  /** Background jobs created by the app; filled in by createApp (index.ts starts them, tests tick them). */
+  jobs?: { broadcasts?: BroadcastService }
 }
 
 /** Where TLS reports for our domains go: our report sink address and the HTTPS endpoint. */
@@ -108,6 +112,7 @@ export function createApp({
   resolver,
   outboundScan,
   oauthService,
+  jobs,
 }: AppDeps) {
   setBaseDomain(config.MAIL_BASE_DOMAIN)
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
@@ -189,6 +194,16 @@ export function createApp({
   })
   const contactRoutes = v1ContactRoutes(contactService, audiences, subscriptions)
   const formRoutes = v1FormRoutes(subscriptions, publicApiUrl.replace(/\/+$/, ''))
+  const broadcastService = new BroadcastService(db, {
+    audiences,
+    templates,
+    subscriptions,
+    emails,
+    queue,
+    logger,
+  })
+  if (jobs) jobs.broadcasts = broadcastService
+  const broadcastRoutes = v1BroadcastRoutes(broadcastService)
   const topicRoutes = v1TopicRoutes(audiences)
   const segmentRoutes = v1SegmentRoutes(audiences, contactService)
   const setup = new SetupService({
@@ -289,6 +304,7 @@ export function createApp({
         ['/topics', topicRoutes],
         ['/segments', segmentRoutes],
         ['/forms', formRoutes],
+        ['/broadcasts', broadcastRoutes],
       ],
     }),
   )
@@ -327,6 +343,7 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/topics', topicRoutes)
   app.route('/admin/apps/:appId/v1/segments', segmentRoutes)
   app.route('/admin/apps/:appId/v1/forms', formRoutes)
+  app.route('/admin/apps/:appId/v1/broadcasts', broadcastRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -382,6 +399,7 @@ export function createApp({
   app.route('/v1/topics', topicRoutes)
   app.route('/v1/segments', segmentRoutes)
   app.route('/v1/forms', formRoutes)
+  app.route('/v1/broadcasts', broadcastRoutes)
   app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
