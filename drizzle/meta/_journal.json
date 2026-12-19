@@ -225,6 +225,13 @@
       "when": 1797675007440,
       "tag": "0031_contacts",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797675358207,
+      "tag": "0032_topics_segments",
+      "breakpoints": true
     }
   ]
 }

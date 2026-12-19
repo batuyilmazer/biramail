@@ -5,6 +5,7 @@ import { parseCsv, toCsv } from '../../lib/csv.js'
 import { ApiError } from '../../lib/errors.js'
 import { requireFeature } from '../../lib/features.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
+import type { AudienceService } from '../../services/audiences.js'
 import {
   CONTACT_STATUSES,
   type ContactService,
@@ -25,6 +26,12 @@ const ImportQuery = z.object({ on_conflict: z.enum(['update', 'skip']).default('
 const ImportBody = z.object({
   contacts: z.array(z.unknown()).min(1).max(MAX_IMPORT_ROWS),
   on_conflict: z.enum(['update', 'skip']).optional(),
+})
+const TopicsBody = z.object({
+  topics: z
+    .array(z.object({ id: z.uuid(), subscribed: z.boolean() }))
+    .min(1)
+    .max(50),
 })
 const ExportQuery = z.object({ format: z.enum(['csv', 'json']).default('csv') })
 
@@ -64,7 +71,7 @@ function csvRows(text: string): unknown[] {
 }
 
 /** `/v1/contacts`: the people an app sends broadcasts to. */
-export function v1ContactRoutes(service: ContactService) {
+export function v1ContactRoutes(service: ContactService, audiences: AudienceService) {
   const importLimit = bodyLimit({
     maxSize: MAX_IMPORT_BYTES,
     onError: () => {
@@ -141,6 +148,22 @@ export function v1ContactRoutes(service: ContactService) {
         const body = await parseBody(c, updateContactSchema)
         const contact = await service.update(c.get('app'), c.req.param('ref'), body)
         return c.json({ contact: serializeContact(contact) })
+      })
+      .get('/:ref/topics', async (c) => {
+        const contact = await service.get(c.get('app'), c.req.param('ref'))
+        return c.json({
+          object: 'list',
+          data: await audiences.contactTopics(c.get('app'), contact),
+        })
+      })
+      .patch('/:ref/topics', async (c) => {
+        const body = await parseBody(c, TopicsBody)
+        const contact = await service.get(c.get('app'), c.req.param('ref'))
+        await audiences.setContactTopics(c.get('app'), contact, body.topics)
+        return c.json({
+          object: 'list',
+          data: await audiences.contactTopics(c.get('app'), contact),
+        })
       })
       .delete('/:ref', async (c) => {
         await service.delete(c.get('app'), c.req.param('ref'))

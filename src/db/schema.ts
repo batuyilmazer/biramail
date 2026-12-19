@@ -912,3 +912,97 @@ export const contacts = pgTable(
 )
 
 export type Contact = typeof contacts.$inferSelect
+
+/**
+ * Subscription preferences a contact chooses (`/v1/topics`), e.g. "Weekly newsletter".
+ * `opt_in`: contacts are subscribed until they leave; `opt_out`: only those who joined.
+ */
+export const topics = pgTable(
+  'topics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    defaultSubscription: text('default_subscription').notNull().default('opt_in'),
+    /** Listed in the preference center. */
+    visible: boolean('visible').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [unique('topics_app_name_key').on(t.appId, t.name)],
+)
+
+export type Topic = typeof topics.$inferSelect
+
+/** A contact's explicit choice for a topic; without a row the topic's default applies. */
+export const contactTopics = pgTable(
+  'contact_topics',
+  {
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id, { onDelete: 'cascade' }),
+    topicId: uuid('topic_id')
+      .notNull()
+      .references(() => topics.id, { onDelete: 'cascade' }),
+    subscribed: boolean('subscribed').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.contactId, t.topicId] }),
+    index('contact_topics_topic_idx').on(t.topicId),
+  ],
+)
+
+/** Filter of a segment: contacts matching all (or any) of the conditions. */
+export interface SegmentFilter {
+  match: 'all' | 'any'
+  conditions: { field: string; op: string; value?: string | number | boolean }[]
+}
+
+/**
+ * Who a broadcast goes to (`/v1/segments`): contacts added by hand plus, when `filter` is
+ * set, every contact matching it.
+ */
+export const segments = pgTable(
+  'segments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    filter: jsonb('filter').$type<SegmentFilter>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [unique('segments_app_name_key').on(t.appId, t.name)],
+)
+
+export type Segment = typeof segments.$inferSelect
+
+export const segmentContacts = pgTable(
+  'segment_contacts',
+  {
+    segmentId: uuid('segment_id')
+      .notNull()
+      .references(() => segments.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.segmentId, t.contactId] }),
+    index('segment_contacts_contact_idx').on(t.contactId),
+  ],
+)

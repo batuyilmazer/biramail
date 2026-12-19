@@ -604,6 +604,32 @@ askıya alınan uygulamalar açılır.
   `errors` içinde satır numarasıyla döner, gerisi eklenir.
 - Dışa aktarılan CSV'de formül gibi başlayan değerlerin başına `'` eklenir.
 
+### Konular (topics)
+
+Alıcının seçtiği abonelik tercihleri ("Haftalık bülten", "Ürün duyuruları"). `/v1/topics` CRUD
+(`{ name, description?, default_subscription: opt_in|opt_out, visible }`, app başına en fazla 50).
+`opt_in`: kişi çıkana kadar alır; `opt_out`: yalnız katılanlar alır. `visible: false` olan konu
+tercih merkezinde görünmez. Kişinin tercihleri: `GET /v1/contacts/:ref/topics` (her konu ve
+`subscribed`), `PATCH /v1/contacts/:ref/topics { topics: [{ id, subscribed }] }`.
+
+### Segmentler
+
+Bültenin kime gideceği. `/v1/segments` CRUD (`{ name, description?, filter? }`, app başına en fazla
+100). Üyeler: elle eklenenler (`POST /v1/segments/:id/contacts { contacts: [id veya email] }`,
+`DELETE /v1/segments/:id/contacts/:ref`) artı filtre verilmişse ona uyan herkes. Liste:
+`GET /v1/segments/:id/contacts` (`status` ile süzülebilir); segmentlerde `contact_count` döner.
+
+```json
+{ "name": "TR pro", "filter": { "match": "all", "conditions": [
+  { "field": "properties.plan", "op": "eq", "value": "pro" },
+  { "field": "language", "op": "eq", "value": "tr" } ] } }
+```
+
+Alanlar: `email`, `first_name`, `last_name`, `language`, `status`, `source`, `created_at`,
+`properties.<ad>`. İşlemler: `eq`, `neq`, `contains`, `starts_with` (büyük/küçük harf duyarsız),
+`exists`, `not_exists`, `gt`, `gte`, `lt`, `lte` (değer sayıysa sayı olarak karşılaştırılır;
+`created_at` yalnız bunlarla ve tarihle). `match: any` koşullardan biri yeter demek. En fazla 20 koşul.
+
 ## Mail özellikleri (Aralık 2026)
 
 ### İstemci kurulumu ve MTA-STS

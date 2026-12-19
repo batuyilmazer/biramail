@@ -37,6 +37,10 @@ tags:
     description: Built-in templates (verification code, magic link, notice, ...) and the app's own stored templates.
   - name: Contacts
     description: People the app sends broadcasts to (feature `audiences`).
+  - name: Topics
+    description: Subscription preferences contacts choose (feature `audiences`).
+  - name: Segments
+    description: Groups of contacts a broadcast goes to (feature `audiences`).
   - name: Accounts
     description: Mailboxes of the app (receive mail, IMAP/JMAP/POP3 login).
   - name: Messages
@@ -996,6 +1000,274 @@ paths:
         "204": { description: Deleted. }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/contacts/{ref}/topics:
+    parameters:
+      - {
+          name: ref,
+          in: path,
+          required: true,
+          description: "Contact id or email address.",
+          schema: { type: string },
+        }
+    get:
+      operationId: getContactTopics
+      tags: [Contacts]
+      summary: Topics of a contact
+      responses:
+        "200":
+          description: Every topic of the app with whether the contact gets it (its choice, else the topic's default).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/Topic" }
+                        - { type: object, properties: { subscribed: { type: boolean } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateContactTopics
+      tags: [Contacts]
+      summary: Change a contact's topics
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topics]
+              properties:
+                topics:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, subscribed]
+                    properties:
+                      { id: { type: string, format: uuid }, subscribed: { type: boolean } }
+      responses:
+        "200": { description: "The contact's topics, as in GET." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: Unknown topic. }
+  /v1/topics:
+    get:
+      operationId: listTopics
+      tags: [Topics]
+      summary: List topics
+      responses:
+        "200":
+          description: Oldest first.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Topic" } } },
+                }
+    post:
+      operationId: createTopic
+      tags: [Topics]
+      summary: Create a topic
+      description: "`opt_in`: contacts get it until they leave; `opt_out`: only contacts who joined. Invisible topics are not listed in the preference center. At most 50 per app."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TopicInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The topic.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { topic: { $ref: "#/components/schemas/Topic" } } }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/topics/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getTopic
+      tags: [Topics]
+      summary: Get a topic
+      responses:
+        "200":
+          description: The topic.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { topic: { $ref: "#/components/schemas/Topic" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateTopic
+      tags: [Topics]
+      summary: Change a topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopicInput" }
+      responses:
+        "200": { description: The changed topic. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: deleteTopic
+      tags: [Topics]
+      summary: Delete a topic
+      responses:
+        "204": { description: "Deleted, with the contacts' choices for it." }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/segments:
+    get:
+      operationId: listSegments
+      tags: [Segments]
+      summary: List segments
+      responses:
+        "200":
+          description: Oldest first, with `contact_count`.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Segment" } } },
+                }
+    post:
+      operationId: createSegment
+      tags: [Segments]
+      summary: Create a segment
+      description: "Members are the contacts added by hand plus, with a `filter`, every contact matching it. At most 100 per app."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/SegmentInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The segment.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { segment: { $ref: "#/components/schemas/Segment" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/segments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getSegment
+      tags: [Segments]
+      summary: Get a segment
+      responses:
+        "200":
+          description: The segment.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { segment: { $ref: "#/components/schemas/Segment" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateSegment
+      tags: [Segments]
+      summary: Change a segment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SegmentInput" }
+      responses:
+        "200": { description: The changed segment. }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteSegment
+      tags: [Segments]
+      summary: Delete a segment
+      responses:
+        "204": { description: Deleted (the contacts stay). }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/segments/{id}/contacts:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listSegmentContacts
+      tags: [Segments]
+      summary: Members of a segment
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 50 },
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/ContactStatus" } }
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+                  next_cursor: { type: [string, "null"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: addSegmentContacts
+      tags: [Segments]
+      summary: Add contacts by hand
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contacts]
+              properties:
+                contacts:
+                  {
+                    type: array,
+                    maxItems: 1000,
+                    items: { type: string, description: "Contact id or email address." },
+                  }
+      responses:
+        "200":
+          description: How many were added; references that are no contact of the app.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  added: { type: integer }
+                  not_found: { type: array, items: { type: string } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/segments/{id}/contacts/{ref}:
+    delete:
+      operationId: removeSegmentContact
+      tags: [Segments]
+      summary: Remove a hand-added contact
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: ref,
+            in: path,
+            required: true,
+            description: "Contact id or email address.",
+            schema: { type: string },
+          }
+      responses:
+        "204": { description: Removed (a contact matching the filter stays a member). }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/webhooks:
     post:
       operationId: createWebhook
@@ -1798,6 +2070,68 @@ components:
         unsubscribed: { type: boolean, description: "true unless status is subscribed" }
         source: { type: string, enum: [api, import, form, panel] }
         unsubscribed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TopicInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: [string, "null"], maxLength: 500 }
+        default_subscription: { type: string, enum: [opt_in, opt_out], default: opt_in }
+        visible: { type: boolean, default: true }
+    Topic:
+      type: object
+      properties:
+        object: { type: string, enum: [topic] }
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        default_subscription: { type: string, enum: [opt_in, opt_out] }
+        visible: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SegmentFilter:
+      type: object
+      required: [conditions]
+      properties:
+        match: { type: string, enum: [all, any], default: all }
+        conditions:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [field, op]
+            properties:
+              field:
+                type: string
+                description: "email, first_name, last_name, language, status, source, created_at or properties.<name>"
+              op:
+                type: string
+                enum: [eq, neq, contains, starts_with, exists, not_exists, gt, gte, lt, lte]
+                description: "contains/starts_with ignore case; gt/lt compare numbers when the value is a number; created_at takes gt/gte/lt/lte with a date."
+              value: { type: [string, number, boolean] }
+    SegmentInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: [string, "null"], maxLength: 500 }
+        filter:
+          oneOf:
+            - { $ref: "#/components/schemas/SegmentFilter" }
+            - { type: "null" }
+    Segment:
+      type: object
+      properties:
+        object: { type: string, enum: [segment] }
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        filter:
+          oneOf:
+            - { $ref: "#/components/schemas/SegmentFilter" }
+            - { type: "null" }
+        contact_count: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     BuiltinTemplate:
