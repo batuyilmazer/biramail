@@ -26,6 +26,12 @@ export const WEBHOOK_EVENTS = [
   'email.clicked',
   'email.received',
   'account.quota_warning',
+  'contact.created',
+  'contact.updated',
+  'contact.deleted',
+  'contact.subscribed',
+  'contact.unsubscribed',
+  'broadcast.sent',
 ] as const
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]
 
@@ -147,4 +153,14 @@ export async function recordAccountEvent(
   data: object,
 ) {
   await fanOut(db, appId, type, [data])
+}
+
+/** Queues audience webhook events (`contact.*`, `broadcast.*`), one delivery per payload. */
+export async function recordAudienceEvents(
+  db: Executor,
+  appId: string,
+  type: Extract<WebhookEvent, `contact.${string}` | `broadcast.${string}`>,
+  payloads: object[],
+) {
+  await fanOut(db, appId, type, payloads)
 }

@@ -177,7 +177,9 @@ with backoff for about 16 hours.
 
 Events: `email.sent`, `email.scheduled`, `email.delivered`, `email.delivery_delayed`,
 `email.bounced`, `email.suppressed`, `email.canceled`, `email.expired`, `email.complained`,
-`email.opened`, `email.clicked`, `email.received`, `account.quota_warning`.
+`email.opened`, `email.clicked`, `email.received`, `account.quota_warning`, and for newsletters
+`contact.created`, `contact.updated`, `contact.deleted`, `contact.subscribed`,
+`contact.unsubscribed`, `broadcast.sent`.
 
 ## 5. Make sends safe to retry
 

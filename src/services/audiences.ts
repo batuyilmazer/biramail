@@ -14,7 +14,8 @@ import {
   topics,
 } from '../db/schema.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
-import { type CONTACT_STATUSES, serializeContact } from './contacts.js'
+import { recordAudienceEvents } from '../webhooks/events.js'
+import { type CONTACT_STATUSES, type ContactEventContext, serializeContact } from './contacts.js'
 
 export const MAX_TOPICS_PER_APP = 50
 export const MAX_SEGMENTS_PER_APP = 100
@@ -290,12 +291,18 @@ export class AudienceService {
     }))
   }
 
+  /**
+   * Sets topic choices. Topics whose effective state changes are announced with one
+   * `contact.subscribed` / `contact.unsubscribed` event each (scope `topic`).
+   */
   async setContactTopics(
     app: App,
     contact: Contact,
     choices: { id: string; subscribed: boolean }[],
+    ctx: ContactEventContext = {},
   ) {
     if (!choices.length) return
+    const before = new Map((await this.contactTopics(app, contact)).map((t) => [t.id, t]))
     const ids = [...new Set(choices.map((c) => c.id))]
     const own = await this.db
       .select({ id: topics.id })
@@ -316,6 +323,26 @@ export class AudienceService {
         target: [contactTopics.contactId, contactTopics.topicId],
         set: { subscribed: sql`excluded.subscribed`, updatedAt: sql`now()` },
       })
+    const joined: { id: string; name: string }[] = []
+    const left: { id: string; name: string }[] = []
+    for (const [id, subscribed] of last) {
+      const was = before.get(id)
+      if (!was || was.subscribed === subscribed) continue
+      ;(subscribed ? joined : left).push({ id, name: was.name })
+    }
+    if (!joined.length && !left.length) return
+    const data = serializeContact(contact)
+    const extra = ctx.broadcastId ? { broadcast_id: ctx.broadcastId } : {}
+    if (joined.length) {
+      await recordAudienceEvents(this.db, app.id, 'contact.subscribed', [
+        { ...data, scope: 'topic', topics: joined, ...extra },
+      ])
+    }
+    if (left.length) {
+      await recordAudienceEvents(this.db, app.id, 'contact.unsubscribed', [
+        { ...data, scope: 'topic', topics: left, ...extra },
+      ])
+    }
   }
 
   async findContactByEmail(app: App, email: string): Promise<Contact | undefined> {

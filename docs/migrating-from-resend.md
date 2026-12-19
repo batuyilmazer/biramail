@@ -139,6 +139,9 @@ verifyWebhook(rawBody, headers, secret)
 | `email.expired` | A recipient wasn't reached within the email's `ttl` |
 | `email.received` | Mail arrived in one of the app's mailboxes |
 | `account.quota_warning` | A mailbox passed 90% of its quota |
+| `contact.created`, `contact.updated`, `contact.deleted` | Same meaning as Resend's; imports announce new contacts only |
+| `contact.subscribed`, `contact.unsubscribed` | Double opt-in confirmed / left all broadcasts or one topic (`scope`, `topics`, `broadcast_id`) |
+| `broadcast.sent` | A broadcast finished; carries its recipient and engagement counts |
 
 Resend's `email.failed` has no separate event: a send that can't be accepted fails at the API
 call, and a delivery that fails permanently is `email.bounced`.
