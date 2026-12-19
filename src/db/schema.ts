@@ -1006,3 +1006,40 @@ export const segmentContacts = pgTable(
     index('segment_contacts_contact_idx').on(t.contactId),
   ],
 )
+
+/**
+ * Public signup forms (`/v1/forms`): a hosted page at `/s/<id>` and an embeddable HTML form.
+ * Signups always go through double opt-in (decision B2).
+ */
+export const signupForms = pgTable(
+  'signup_forms',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** Heading and text of the hosted page. */
+    title: text('title'),
+    description: text('description'),
+    /** Topics a signup joins (the visitor picks when there is more than one). */
+    topicIds: jsonb('topic_ids').$type<string[]>().notNull().default([]),
+    segmentId: uuid('segment_id').references(() => segments.id, { onDelete: 'set null' }),
+    askName: boolean('ask_name').notNull().default(false),
+    /** Page and confirmation mail language; null = the install's. */
+    language: text('language'),
+    /** Where the visitor goes after signing up / confirming (`?status=pending|confirmed`). */
+    redirectUrl: text('redirect_url'),
+    /** Sender of the confirmation mail; null = no-reply@<app domain>. */
+    fromAddress: text('from_address'),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [index('signup_forms_app_idx').on(t.appId)],
+)
+
+export type SignupForm = typeof signupForms.$inferSelect

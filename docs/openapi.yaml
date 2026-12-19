@@ -41,6 +41,8 @@ tags:
     description: Subscription preferences contacts choose (feature `audiences`).
   - name: Segments
     description: Groups of contacts a broadcast goes to (feature `audiences`).
+  - name: Forms
+    description: Public signup forms with double opt-in, and the preference center (feature `audiences`).
   - name: Accounts
     description: Mailboxes of the app (receive mail, IMAP/JMAP/POP3 login).
   - name: Messages
@@ -869,10 +871,24 @@ paths:
             schema:
               allOf:
                 - { $ref: "#/components/schemas/ContactInput" }
-                - { type: object, required: [email] }
+                - type: object
+                  required: [email]
+                  properties:
+                    double_opt_in:
+                      type: boolean
+                      description: "Start as `pending` and mail a confirmation link (template `subscribe_confirm`); `topics` are joined on confirmation."
+                    topics: { type: array, items: { type: string, format: uuid } }
+                    segments:
+                      type: array
+                      items: { type: string, format: uuid }
+                      description: "Joined right away (pending contacts get no broadcasts)."
+                    redirect_url:
+                      type: string
+                      format: uri
+                      description: "Where the confirmation link leads afterwards (`?status=confirmed`)."
       responses:
         "201":
-          description: The contact.
+          description: "The contact; with `double_opt_in` also `confirmation_email_id` (null when the address already got 3 confirmations today)."
           content:
             application/json:
               schema:
@@ -1266,6 +1282,83 @@ paths:
           }
       responses:
         "204": { description: Removed (a contact matching the filter stays a member). }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/forms:
+    get:
+      operationId: listForms
+      tags: [Forms]
+      summary: List signup forms
+      responses:
+        "200":
+          description: Oldest first.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Form" } } },
+                }
+    post:
+      operationId: createForm
+      tags: [Forms]
+      summary: Create a signup form
+      description: |
+        Hosted at `url` (`/s/<id>`); `embed_html` is a plain HTML form for any site. A signup
+        creates a `pending` contact (or reuses the existing one) and mails a confirmation link;
+        confirming subscribes it, joins the chosen topics (the visitor picks when the form has
+        several) and the segment. The page answers the same whether or not the address was known.
+        Posts may be form-encoded or JSON (CORS open); 20 per client per 10 minutes, 3
+        confirmation mails per address per day. At most 20 forms per app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/FormInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The form.
+          content:
+            application/json:
+              schema: { type: object, properties: { form: { $ref: "#/components/schemas/Form" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "422": { description: "Unknown topic or segment, or a `from` the app may not send from." }
+  /v1/forms/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getForm
+      tags: [Forms]
+      summary: Get a signup form
+      responses:
+        "200":
+          description: The form.
+          content:
+            application/json:
+              schema: { type: object, properties: { form: { $ref: "#/components/schemas/Form" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateForm
+      tags: [Forms]
+      summary: Change a signup form
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FormInput" }
+      responses:
+        "200": { description: The changed form. }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteForm
+      tags: [Forms]
+      summary: Delete a signup form
+      responses:
+        "204": { description: Deleted. }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/webhooks:
@@ -2042,8 +2135,8 @@ components:
         ]
     ContactStatus:
       type: string
-      enum: [subscribed, unsubscribed, bounced, complained]
-      description: "`bounced`, `complained` (and `unsubscribed` for one-click unsubscribes) follow the app's suppression list."
+      enum: [subscribed, pending, unsubscribed, bounced, complained]
+      description: "`pending` waits for its double opt-in confirmation. `bounced`, `complained` (and `unsubscribed` for one-click unsubscribes) follow the app's suppression list."
     ContactInput:
       type: object
       properties:
@@ -2134,6 +2227,38 @@ components:
         contact_count: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    FormInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        title: { type: [string, "null"], maxLength: 200 }
+        description: { type: [string, "null"], maxLength: 2000 }
+        topic_ids: { type: array, maxItems: 20, items: { type: string, format: uuid } }
+        segment_id: { type: [string, "null"], format: uuid }
+        ask_name: { type: boolean, default: false }
+        language: { type: [string, "null"], enum: [tr, en, null] }
+        redirect_url:
+          type: [string, "null"]
+          format: uri
+          description: "Where visitors go after signing up (`?status=pending`) and confirming (`?status=confirmed`)."
+        from:
+          {
+            type: [string, "null"],
+            format: email,
+            description: "Sender of the confirmation mail; default no-reply@<app domain>.",
+          }
+        enabled: { type: boolean, default: true }
+    Form:
+      allOf:
+        - { $ref: "#/components/schemas/FormInput" }
+        - type: object
+          properties:
+            object: { type: string, enum: [form] }
+            id: { type: string, format: uuid }
+            url: { type: string, format: uri }
+            embed_html: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
     BuiltinTemplate:
       type: object
       properties:

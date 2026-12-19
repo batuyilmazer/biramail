@@ -630,6 +630,32 @@ Alanlar: `email`, `first_name`, `last_name`, `language`, `status`, `source`, `cr
 `exists`, `not_exists`, `gt`, `gte`, `lt`, `lte` (değer sayıysa sayı olarak karşılaştırılır;
 `created_at` yalnız bunlarla ve tarihle). `match: any` koşullardan biri yeter demek. En fazla 20 koşul.
 
+### Kayıt formları ve çift onay
+
+`/v1/forms` CRUD (`{ name, title?, description?, topic_ids?, segment_id?, ask_name?, language?,
+redirect_url?, from?, enabled? }`, app başına en fazla 20). Yanıtta barındırılan sayfa `url`
+(`/s/<id>`) ve her siteye konabilen düz HTML `embed_html` döner.
+
+- Kayıt her zaman çift onaylıdır (B2): kişi `pending` olur (varsa mevcut kişi kullanılır),
+  `subscribe_confirm` şablonuyla onay linki gider (7 gün geçerli). Onay sayfası link tarayıcıları
+  onaylamasın diye buton ister (POST). Onaylayınca kişi `subscribed` olur, seçilen konulara
+  (formda birden çok konu varsa ziyaretçi seçer) ve segmente katılır, `redirect_url` varsa
+  `?status=confirmed` ile oraya gider.
+- Form gönderimi form-encoded veya JSON olabilir (CORS açık). Gizli `website` alanı doluysa bot
+  sayılır, başarılı gibi yanıtlanır. Adres bilinse de bilinmese de aynı yanıt döner. İstemci başına
+  10 dakikada 20 gönderim, adres başına günde 3 onay maili.
+- API ile eklemede çift onay seçmelidir: `POST /v1/contacts { email, double_opt_in: true, topics?,
+  segments?, redirect_url? }` → `pending` + `confirmation_email_id`. `double_opt_in` olmadan
+  `topics`/`segments` hemen uygulanır.
+
+### Tercih merkezi ve çıkış
+
+`/p/<token>` sayfası kişinin görünür konularını gösterir; seçimleri kaydeder, "hepsinden çık"
+(kişi `unsubscribed` olur, transactional mailler etkilenmez, B3) ve "yeniden abone ol" sunar.
+`/p/<token>/unsubscribe?topic=<id>` tek tık çıkış adresidir (RFC 8058 `List-Unsubscribe-Post`
+ile POST); `topic` varsa yalnız o konudan, yoksa tüm bültenlerden çıkarır. Linkler imzalıdır
+(ADMIN_TOKEN'dan türetilen anahtar), tablo tutulmaz. Bültenler bu linkleri her mailin altına koyar.
+
 ## Mail özellikleri (Aralık 2026)
 
 ### İstemci kurulumu ve MTA-STS
