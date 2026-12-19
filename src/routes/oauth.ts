@@ -110,13 +110,9 @@ export function oauthRoutes(deps: { oauth: OAuthService; urls: Urls; logger: Log
           if (!body || !Array.isArray(body.redirect_uris)) {
             throw new OAuthError('invalid_client_metadata', 'redirect_uris is required')
           }
-          const method = body.token_endpoint_auth_method
-          if (method !== undefined && method !== 'none') {
-            throw new OAuthError(
-              'invalid_client_metadata',
-              'Only public clients (token_endpoint_auth_method "none") are supported',
-            )
-          }
+          // Only public clients exist here. A client asking for a secret-based method gets
+          // "none" back (RFC 7591 section 3.2.1 lets the server replace requested values)
+          // instead of a failed registration.
           const client = await deps.oauth.register({
             redirectUris: body.redirect_uris.filter((u): u is string => typeof u === 'string'),
             name: typeof body.client_name === 'string' ? body.client_name : undefined,
