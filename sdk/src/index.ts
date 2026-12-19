@@ -1,4 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import type { EmailElement } from './react.js'
+
+export type { EmailElement, RenderedEmail } from './react.js'
+export { renderEmail, v } from './react.js'
 
 /** API error, as returned in `{ error }`. */
 export interface BiramailError {
@@ -47,6 +51,8 @@ export interface TemplateContent {
   markdown?: string
   html?: string
   text?: string
+  /** A React component, rendered to `html` locally (needs `react` and `react-dom`). */
+  react?: EmailElement
 }
 
 export interface StoredTemplate {
@@ -71,6 +77,8 @@ export interface TemplateInput {
   markdown?: string
   html?: string
   text?: string
+  /** A React component, rendered to `html` locally; use `v('name')` for placeholders. */
+  react?: EmailElement
   languages?: Partial<Record<'tr' | 'en', TemplateContent>>
 }
 
@@ -91,6 +99,11 @@ export interface SendEmailOptions {
   replyTo?: string | string[]
   html?: string
   text?: string
+  /**
+   * A React component, rendered to `html` (and `text` when not given) in this process with
+   * react-dom/server; needs `react` and `react-dom` installed. No outside service is used.
+   */
+  react?: EmailElement
   template?: TemplateRef
   headers?: Record<string, string>
   attachments?: Attachment[]
@@ -308,9 +321,11 @@ export interface BroadcastInput {
   /** Optional with a stored template (its subject is used). `{{first_name}}` etc. work here. */
   subject?: string | null
   previewText?: string | null
-  /** One of markdown (wrapped in the ready layout), html or a stored template's name. */
+  /** One of markdown (wrapped in the ready layout), html, react or a stored template's name. */
   markdown?: string
   html?: string
+  /** A React component, rendered to `html` locally; use `v('first_name')` for placeholders. */
+  react?: EmailElement
   template?: string
   text?: string | null
   /** Who gets it; all contacts when left out. */
@@ -425,6 +440,27 @@ export interface ClientOptions {
 const toBase64 = (c: Uint8Array | string) =>
   typeof c === 'string' ? c : Buffer.from(c).toString('base64')
 
+/** Replaces a `react` field with the rendered `html` (and `text` unless one is given). */
+async function rendered<T extends { react?: EmailElement; html?: string; text?: string | null }>(
+  o: T,
+): Promise<Omit<T, 'react'>> {
+  if (o.react === undefined) return o
+  const { react, ...rest } = o
+  const { renderEmail } = await import('./react.js')
+  const out = await renderEmail(react)
+  return { ...rest, html: out.html, text: rest.text ?? out.text }
+}
+
+async function renderedTemplate<T extends Partial<TemplateInput>>(t: T) {
+  const base = await rendered(t)
+  if (!t.languages) return base
+  const languages: Partial<Record<'tr' | 'en', TemplateContent>> = {}
+  for (const [lang, content] of Object.entries(t.languages)) {
+    if (content) languages[lang as 'tr' | 'en'] = await rendered(content)
+  }
+  return { ...base, languages }
+}
+
 function emailBody(o: SendEmailOptions | BatchEmailOptions) {
   const full = o as SendEmailOptions
   return {
@@ -513,8 +549,8 @@ export class Biramail {
   }
 
   readonly emails = {
-    send: (email: SendEmailOptions, opts?: RequestOptions) =>
-      this.request<{ id: string }>('POST', '/v1/emails', emailBody(email), opts),
+    send: async (email: SendEmailOptions, opts?: RequestOptions) =>
+      this.request<{ id: string }>('POST', '/v1/emails', emailBody(await rendered(email)), opts),
     get: (id: string) => this.request<Email>('GET', `/v1/emails/${encodeURIComponent(id)}`),
     list: (q: { limit?: number; cursor?: string } = {}) => {
       const params = new URLSearchParams()
@@ -536,11 +572,11 @@ export class Biramail {
   }
 
   readonly batch = {
-    send: (emails: BatchEmailOptions[], opts?: RequestOptions) =>
+    send: async (emails: BatchEmailOptions[], opts?: RequestOptions) =>
       this.request<{ data: { id: string }[] }>(
         'POST',
         '/v1/emails/batch',
-        emails.map(emailBody),
+        (await Promise.all(emails.map(rendered))).map(emailBody),
         opts,
       ),
   }
@@ -709,14 +745,34 @@ export class Biramail {
         `/v1/templates/${encodeURIComponent(name)}`,
       ),
     /** Stores a template; `{{variable}}` and `{{variable|fallback}}` are filled in at send time. */
-    create: (t: TemplateInput) =>
-      this.request<{ template: StoredTemplate }>('POST', '/v1/templates', t),
-    update: (name: string, t: Partial<TemplateInput>) =>
+    create: async (t: TemplateInput) =>
+      this.request<{ template: StoredTemplate }>(
+        'POST',
+        '/v1/templates',
+        await renderedTemplate(t),
+      ),
+    update: async (name: string, t: Partial<TemplateInput>) =>
       this.request<{ template: StoredTemplate }>(
         'PATCH',
         `/v1/templates/${encodeURIComponent(name)}`,
-        t,
+        await renderedTemplate(t),
       ),
+    /** Creates the template, or replaces its content when one with the name exists. */
+    push: async (t: TemplateInput) => {
+      const body = await renderedTemplate(t)
+      const created = await this.request<{ template: StoredTemplate }>(
+        'POST',
+        '/v1/templates',
+        body,
+      )
+      if (created.error?.statusCode !== 409) return created
+      const { name, ...rest } = body
+      return this.request<{ template: StoredTemplate }>(
+        'PATCH',
+        `/v1/templates/${encodeURIComponent(name)}`,
+        rest,
+      )
+    },
     remove: (name: string) =>
       this.request<null>('DELETE', `/v1/templates/${encodeURIComponent(name)}`),
     /** Renders unsaved content. */
@@ -866,15 +922,19 @@ export class Biramail {
 
   /** Newsletters sent to a segment or topic, within the app's broadcast share of its limit. */
   readonly broadcasts = {
-    create: (b: BroadcastInput) =>
-      this.request<{ broadcast: Broadcast }>('POST', '/v1/broadcasts', broadcastBody(b)),
+    create: async (b: BroadcastInput) =>
+      this.request<{ broadcast: Broadcast }>(
+        'POST',
+        '/v1/broadcasts',
+        broadcastBody(await rendered(b)),
+      ),
     list: () => this.request<Page<Broadcast>>('GET', '/v1/broadcasts'),
     get: (id: string) => this.request<{ broadcast: Broadcast }>('GET', `/v1/broadcasts/${enc(id)}`),
-    update: (id: string, patch: Partial<BroadcastInput>) =>
+    update: async (id: string, patch: Partial<BroadcastInput>) =>
       this.request<{ broadcast: Broadcast }>(
         'PATCH',
         `/v1/broadcasts/${enc(id)}`,
-        broadcastBody(patch),
+        broadcastBody(await rendered(patch)),
       ),
     remove: (id: string) => this.request<null>('DELETE', `/v1/broadcasts/${enc(id)}`),
     /** Renders it for one contact (or a stand-in). */

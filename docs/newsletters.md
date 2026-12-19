@@ -128,4 +128,4 @@ destructive so assistants confirm first.
 | Segments, topics | `/v1/segments`, `/v1/topics` |
 | Broadcasts (`/broadcasts`, `send`) | `/v1/broadcasts`, `POST /v1/broadcasts/:id/send` |
 | `{{{FIRST_NAME}}}`, `{{{RESEND_UNSUBSCRIBE_URL}}}` | `{{first_name}}`, `{{unsubscribe_url}}` (the footer is added for you) |
-| React Email | Render to HTML in your app and pass `html`, or store it as a template |
+| React Email (`react:` in the SDK) | Same option in the biramail SDK, rendered locally with `react-dom/server`; see [React and other frameworks](email-frameworks.md) |

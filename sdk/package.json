@@ -1,7 +1,7 @@
 {
   "name": "biramail",
   "version": "0.1.0",
-  "description": "TypeScript client for biramail, the self-hosted multi-tenant mail server (Resend-compatible sending, accounts, webhooks)",
+  "description": "TypeScript client for biramail, the self-hosted multi-tenant mail server (Resend-compatible API, accounts, webhooks, newsletters, React emails)",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
     }
   },
   "files": [
@@ -24,10 +28,10 @@
   "keywords": [
     "email",
     "smtp",
-    "resend",
     "jmap",
     "self-hosted",
-    "biramail"
+    "biramail",
+    "react-email"
   ],
   "repository": {
     "type": "git",
@@ -35,5 +39,17 @@
     "directory": "sdk"
   },
   "license": "MIT",
-  "private": true
+  "private": true,
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  }
 }
