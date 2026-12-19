@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   bigint,
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -1121,4 +1122,45 @@ export const broadcastRecipients = pgTable(
     index('broadcast_recipients_status_idx').on(t.broadcastId, t.status),
     index('broadcast_recipients_email_id_idx').on(t.emailId),
   ],
+)
+
+/**
+ * IP warm-up settings, one row (id 1). The env values WARMUP_START / WARMUP_SCHEDULE only seed
+ * it; after that the admin panel edits it.
+ */
+export const warmupSettings = pgTable('warmup_settings', {
+  id: integer('id').primaryKey().default(1),
+  /** Warm-up day 1; null switches the daily cap and the hourly provider caps off. */
+  startDate: date('start_date'),
+  /** `[day, cap]` steps. */
+  schedule: jsonb('schedule').$type<[number, number][]>().notNull(),
+  /** Seed mails (add-on) on or off. Only the operator switches them off. */
+  seedingEnabled: boolean('seeding_enabled').notNull().default(true),
+  /** fixed: a count per day; percent: % of the room real traffic leaves; fill: all of it. */
+  volumeMode: text('volume_mode').notNull().default('fill'),
+  volumeValue: integer('volume_value').notNull().default(0),
+  /** At most this many seed mails per seed inbox per day. */
+  perSeedCap: integer('per_seed_cap').notNull().default(10),
+  /** Halve the volume once the schedule is over and spam placement stays low (taper rule). */
+  taperEnabled: boolean('taper_enabled').notNull().default(true),
+  taperedAt: timestamp('tapered_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type WarmupSettings = typeof warmupSettings.$inferSelect
+
+/** Daily inbox placement of seed mails, per seed inbox, as the warm-up add-on reports it. */
+export const warmupReports = pgTable(
+  'warmup_reports',
+  {
+    day: date('day').notNull(),
+    seed: text('seed').notNull(),
+    /** Seed mails found in the inbox, in spam (and rescued), or not found at all. */
+    inbox: integer('inbox').notNull().default(0),
+    spam: integer('spam').notNull().default(0),
+    missing: integer('missing').notNull().default(0),
+    replied: integer('replied').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.seed] })],
 )
