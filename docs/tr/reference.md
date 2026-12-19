@@ -673,6 +673,16 @@ adres, konu `[Test]` ile), `POST /:id/send { scheduled_at? }`, `POST /:id/cancel
   unsubscribed }` döner (her sayı, o olayı en az bir kez yaşamış alıcı maili). Çıkış linki bülten
   kimliğini (`b=`) taşır; çıkış o mailin `unsubscribed` olayı olarak yazılır.
 
+### Panel
+
+Uygulama sayfasındaki "Kişiler ve bültenler" linki (konsol ve admin) sekmeleri açar: kişiler
+(sayılar, ekleme, çift onay, CSV içe/dışa aktarma, arama, çıkarma/silme), konular, segmentler
+(koşul oluşturucu), kayıt formları (link ve gömme HTML), bültenler (editör, kişi olarak önizleme,
+test, şimdi/zamanlı gönderim, iptal, istatistik) ve şablonlar (TR/EN editör, önizleme; hazır
+şablonlar salt okunur). Bültenlerin günlük limitteki payı uygulama sayfasından ayarlanır. Mail
+önizlemesi `/console/preview` çerçevesinde, kendi CSP'si ve `sandbox` ile gösterilir; mailin
+içindeki script'ler çalışmaz.
+
 ### İstatistik ve webhook'lar
 
 `GET /v1/contacts/stats`: duruma göre kişi sayıları (`total`, `subscribed`, `pending`,
