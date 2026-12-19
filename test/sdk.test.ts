@@ -151,4 +151,57 @@ describe('SDK', () => {
       else process.env.BIRAMAIL_BASE_URL = saved
     }
   })
+
+  it('manages contacts, topics, segments, forms and broadcasts', async () => {
+    const mail = await client()
+    const topic = (await mail.topics.create({ name: 'Weekly' })).data?.topic
+    expect(topic?.default_subscription).toBe('opt_in')
+    const added = await mail.contacts.create({
+      email: 'ayse@example.com',
+      firstName: 'Ayşe',
+      properties: { plan: 'pro' },
+    })
+    expect(added.data?.contact).toMatchObject({ first_name: 'Ayşe', status: 'subscribed' })
+    const imported = await mail.contacts.import([{ email: 'bob@example.com' }, { email: 'x' }])
+    expect(imported.data).toMatchObject({ created: 1, errors: [{ row: 2 }] })
+    expect((await mail.contacts.list({ search: 'ayse' })).data?.data).toHaveLength(1)
+    expect(
+      (await mail.contacts.update('bob@example.com', { unsubscribed: true })).data?.contact.status,
+    ).toBe('unsubscribed')
+    expect((await mail.contacts.stats()).data).toMatchObject({ total: 2, subscribed: 1 })
+    await mail.contacts.setTopics('ayse@example.com', [{ id: topic?.id ?? '', subscribed: false }])
+    expect((await mail.contacts.topics('ayse@example.com')).data?.data[0]?.subscribed).toBe(false)
+
+    const seg = (
+      await mail.segments.create({
+        name: 'Pro',
+        filter: { conditions: [{ field: 'properties.plan', op: 'eq', value: 'pro' }] },
+      })
+    ).data?.segment
+    expect((await mail.segments.get(seg?.id ?? '')).data?.segment.contact_count).toBe(1)
+    const form = (await mail.forms.create({ name: 'Footer', topic_ids: [topic?.id ?? ''] })).data
+      ?.form
+    expect(form?.url).toContain('/s/')
+
+    const b = (
+      await mail.broadcasts.create({
+        name: 'News',
+        from: `Shop <news@${DOMAIN}>`,
+        subject: 'Hi {{first_name|there}}',
+        markdown: '# News',
+        segmentId: seg?.id,
+      })
+    ).data?.broadcast
+    expect(b?.segment_id).toBe(seg?.id)
+    expect((await mail.broadcasts.preview(b?.id ?? '', 'ayse@example.com')).data?.subject).toBe(
+      'Hi Ayşe',
+    )
+    expect((await mail.broadcasts.test(b?.id ?? '', 'me@example.com')).data?.data).toHaveLength(1)
+    const scheduled = await mail.broadcasts.send(b?.id ?? '', {
+      scheduledAt: new Date(Date.now() + 3600_000),
+    })
+    expect(scheduled.data?.broadcast.status).toBe('scheduled')
+    expect((await mail.broadcasts.cancel(b?.id ?? '')).data?.broadcast.status).toBe('canceled')
+    expect((await mail.contacts.remove('bob@example.com')).error).toBeNull()
+  })
 })

@@ -5,6 +5,7 @@
 import { language, t } from '../i18n/index.js'
 import { TR } from '../i18n/tr.js'
 import { brandName, PRODUCT, SDK_PACKAGE } from '../lib/brand.js'
+import { AUDIENCE_JS } from './audience-ui.js'
 
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 
@@ -106,6 +107,10 @@ pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 .copy{margin:.6rem 0}.copy pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.6rem}
 textarea{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 .secret{padding:.6rem;border:1px dashed var(--warn);border-radius:6px;word-break:break-all}
+.tabs{margin:0 0 1rem;border-bottom:1px solid var(--line);padding-bottom:.4rem}.tabs a{color:var(--muted);text-decoration:none}.tabs a.active{color:var(--fg);font-weight:600}
+.mail-frame{width:100%;height:640px;border:1px solid var(--line);border-radius:6px;background:#fff;margin-top:.6rem}
+.edit{display:flex;flex-direction:column;gap:.6rem}.edit textarea{width:100%}fieldset{border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column;gap:.5rem}
+.form-card{margin-bottom:.8rem}.conds{display:flex;flex-direction:column;gap:.4rem;margin:.4rem 0}.preview{margin-top:.6rem}
 `
 
 export const PANEL_JS = `'use strict'
@@ -319,6 +324,7 @@ async function pageApp(id) {
   await apps()
   const reload = () => pageApp(id)
   const limit = h('input', { type: 'number', min: 0, value: a.daily_send_limit })
+  const share = h('input', { type: 'number', min: 0, max: 100, value: a.broadcast_share })
   const keyName = h('input', { placeholder: t('Key name'), required: true })
   const secret = h('div')
   $main.replaceChildren(
@@ -341,7 +347,12 @@ async function pageApp(id) {
       isAdmin() ? h('a', { href: '#/outbound?app_id=' + id }, t('Outbound')) : '',
       isAdmin() && a.owner_pass_id ? h('a', { href: '#/passes/' + a.owner_pass_id }, t('Invite')) : '',
       h('a', { href: '#/logs?app_id=' + id }, t('Logs')),
+      a.features.audiences !== false ? h('a', { href: '#/apps/' + id + '/audience' }, t('Contacts and broadcasts')) : '',
+      a.features.audiences === false && a.features.templates !== false ? h('a', { href: '#/apps/' + id + '/audience?tab=templates' }, t('Templates')) : '',
     ),
+    a.features.audiences !== false ? h('form', { class: 'row card', onsubmit: async (e) => { e.preventDefault(); await api('PATCH', '/apps/' + id, { broadcast_share: Number(share.value) }); toast(t('Saved')); reload() } },
+      h('label', {}, t('Broadcast share of the daily limit (%)'), share), h('button', {}, t('Save')),
+      h('span', { class: 'muted' }, t('Broadcasts never use more than this; transactional mail always goes first.'))) : '',
     featuresForm(a, reload),
     h('h2', {}, t('API keys')),
     h('form', { class: 'filters', onsubmit: async (e) => {
@@ -605,7 +616,7 @@ async function pageLogs(params) {
 // ---------------------------------------------------------------- per-app (acts as the app)
 
 const appApi = (appId, method, path, body) => api(method, '/apps/' + appId + '/v1' + path, body)
-const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.opened', 'email.clicked', 'email.received', 'account.quota_warning']
+const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.opened', 'email.clicked', 'email.received', 'account.quota_warning', 'contact.created', 'contact.updated', 'contact.deleted', 'contact.subscribed', 'contact.unsubscribed', 'broadcast.sent']
 const addrList = (list) => (list || []).map((a) => a.name ? a.name + ' <' + a.email + '>' : a.email).join(', ')
 const showSecret = (label, value, boxId) => {
   const box = document.getElementById(boxId || 'secret')
@@ -1224,6 +1235,7 @@ async function pageMcp() {
 
 // ---------------------------------------------------------------- router
 
+${AUDIENCE_JS}
 async function route() {
   clearInterval(liveTimer); liveTimer = null
   const [path, query] = (location.hash.slice(1) || '/').split('?')
@@ -1244,6 +1256,9 @@ async function route() {
     else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[3]) await pageAccount(parts[1], parts[3], params)
     else if (parts[0] === 'apps' && parts[2] === 'domains' && parts[3]) await pageDomain(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[2] === 'webhooks' && parts[3]) await pageWebhook(parts[1], parts[3])
+    else if (parts[0] === 'apps' && parts[2] === 'audience') await pageAudience(parts[1], params)
+    else if (parts[0] === 'apps' && parts[2] === 'broadcasts' && parts[3]) await pageBroadcast(parts[1], parts[3])
+    else if (parts[0] === 'apps' && parts[2] === 'templates' && parts[3]) await pageTemplate(parts[1], decodeURIComponent(parts[3]))
     else if (parts[0] === 'apps' && parts[1]) await pageApp(parts[1])
     else if (parts[0] === 'setup') await pageSetup()
     else if (parts[0] === 'apps') await pageApps()

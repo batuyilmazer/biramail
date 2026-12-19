@@ -969,6 +969,32 @@ paths:
                 properties:
                   { data: { type: array, items: { $ref: "#/components/schemas/Contact" } } }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/contacts/stats:
+    get:
+      operationId: getContactStats
+      tags: [Contacts]
+      summary: Contact counts
+      responses:
+        "200":
+          description: Contacts by status, and new contacts and unsubscribes in the last 30 days.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, enum: [contact_stats] }
+                  total: { type: integer }
+                  subscribed: { type: integer }
+                  pending: { type: integer }
+                  unsubscribed: { type: integer }
+                  bounced: { type: integer }
+                  complained: { type: integer }
+                  last_30_days:
+                    type: object
+                    properties:
+                      created: { type: integer }
+                      unsubscribed: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/contacts/{ref}:
     parameters:
       - {
@@ -2555,6 +2581,16 @@ components:
                 sent: { type: integer }
                 skipped: { type: integer }
                 failed: { type: integer }
+            engagement:
+              type: object
+              description: "In single-broadcast answers. Recipient mails with at least one such event."
+              properties:
+                delivered: { type: integer }
+                bounced: { type: integer }
+                complained: { type: integer }
+                opened: { type: integer }
+                clicked: { type: integer }
+                unsubscribed: { type: integer }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
     FormInput:
@@ -2754,6 +2790,7 @@ components:
           complained,
           opened,
           clicked,
+          unsubscribed,
           null,
         ]
     Email:
@@ -3007,6 +3044,12 @@ components:
         - email.clicked
         - email.received
         - account.quota_warning
+        - contact.created
+        - contact.updated
+        - contact.deleted
+        - contact.subscribed
+        - contact.unsubscribed
+        - broadcast.sent
     Webhook:
       type: object
       properties:

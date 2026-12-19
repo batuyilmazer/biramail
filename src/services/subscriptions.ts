@@ -9,6 +9,8 @@ import type { Db } from '../db/client.js'
 import {
   type App,
   apps,
+  broadcastRecipients,
+  broadcasts,
   type Contact,
   contacts,
   type SignupForm,
@@ -23,8 +25,9 @@ import { publicUrlSchema } from '../lib/safe-http.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import { LANGUAGES, type Language, render } from '../templates/index.js'
 import { sendSecret } from '../templates/send.js'
+import { recordEmailEvents } from '../webhooks/events.js'
 import type { AudienceService } from './audiences.js'
-import type { ContactService } from './contacts.js'
+import type { ContactEventContext, ContactService } from './contacts.js'
 import { assertOwnAddress } from './domains.js'
 import type { EmailService } from './emails.js'
 
@@ -344,10 +347,14 @@ export class SubscriptionService {
     if (!found) return null
     const { app, contact } = found
     if (contact.status === 'bounced' || contact.status === 'complained') return null
-    await this.db
-      .update(contacts)
-      .set({ status: 'subscribed', unsubscribedAt: null })
-      .where(and(eq(contacts.appId, app.id), eq(contacts.id, contact.id)))
+    if (contact.status !== 'subscribed') {
+      await this.db
+        .update(contacts)
+        .set({ status: 'subscribed', unsubscribedAt: null })
+        .where(and(eq(contacts.appId, app.id), eq(contacts.id, contact.id)))
+      const after = await this.deps.contacts.get(app, contact.id)
+      await this.deps.contacts.emitChange(app, contact, after)
+    }
     const known = payload.topicIds.length
       ? await this.db
           .select({ id: topics.id })
@@ -423,8 +430,11 @@ export class SubscriptionService {
   }
 
   /** Leaves every broadcast (decision B3: transactional mail is not affected). */
-  async unsubscribeAll(view: Pick<PreferenceView, 'app' | 'contact'>) {
-    await this.deps.contacts.update(view.app, view.contact.id, { unsubscribed: true })
+  async unsubscribeAll(
+    view: Pick<PreferenceView, 'app' | 'contact'>,
+    ctx: ContactEventContext = {},
+  ) {
+    await this.deps.contacts.update(view.app, view.contact.id, { unsubscribed: true }, ctx)
   }
 
   async resubscribe(view: Pick<PreferenceView, 'app' | 'contact'>) {
@@ -440,19 +450,52 @@ export class SubscriptionService {
   }
 
   /** One-click leave of one topic (broadcast List-Unsubscribe), or of everything without one. */
-  async oneClick(view: PreferenceView, topicId?: string) {
+  async oneClick(view: PreferenceView, topicId?: string, broadcastId?: string) {
+    const broadcast = broadcastId ? await this.ownBroadcast(view, broadcastId) : null
+    const ctx = broadcast ? { broadcastId: broadcast.id } : {}
+    if (broadcast?.emailId) {
+      await recordEmailEvents(this.db, [
+        {
+          appId: view.app.id,
+          messageId: broadcast.emailId,
+          recipient: view.contact.email,
+          type: 'unsubscribed',
+          detail: topicId ? `topic:${topicId}` : 'all',
+        },
+      ])
+    }
     if (topicId) {
       const own = (await this.deps.audiences.contactTopics(view.app, view.contact)).find(
         (t) => t.id === topicId,
       )
       if (own) {
-        await this.deps.audiences.setContactTopics(view.app, view.contact, [
-          { id: topicId, subscribed: false },
-        ])
+        await this.deps.audiences.setContactTopics(
+          view.app,
+          view.contact,
+          [{ id: topicId, subscribed: false }],
+          ctx,
+        )
         return { scope: 'topic' as const, topic: own.name }
       }
     }
-    await this.unsubscribeAll(view)
+    await this.unsubscribeAll(view, ctx)
     return { scope: 'all' as const, topic: null }
+  }
+
+  /** The contact's recipient row of one of the app's broadcasts (for unsubscribe stats). */
+  private async ownBroadcast(view: Pick<PreferenceView, 'app' | 'contact'>, id: string) {
+    if (!z.uuid().safeParse(id).success) return null
+    const [row] = await this.db
+      .select({ id: broadcasts.id, emailId: broadcastRecipients.emailId })
+      .from(broadcastRecipients)
+      .innerJoin(broadcasts, eq(broadcasts.id, broadcastRecipients.broadcastId))
+      .where(
+        and(
+          eq(broadcasts.appId, view.app.id),
+          eq(broadcasts.id, id),
+          eq(broadcastRecipients.contactId, view.contact.id),
+        ),
+      )
+    return row ?? null
   }
 }

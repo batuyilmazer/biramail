@@ -4,6 +4,7 @@ import type { Db } from '../db/client.js'
 import { type App, type Contact, contacts, suppressions } from '../db/schema.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
 import { LANGUAGES } from '../templates/index.js'
+import { recordAudienceEvents } from '../webhooks/events.js'
 
 export const MAX_CONTACTS_PER_APP = 100_000
 export const MAX_IMPORT_ROWS = 10_000
@@ -85,6 +86,12 @@ const isUniqueViolation = (err: unknown) =>
   err !== null &&
   ((err as { code?: string }).code === '23505' ||
     (err as { cause?: { code?: string } }).cause?.code === '23505')
+
+/** Why a subscription changed, carried in `contact.subscribed` / `contact.unsubscribed`. */
+export interface ContactEventContext {
+  /** The broadcast whose unsubscribe link was used. */
+  broadcastId?: string
+}
 
 export interface ImportRow {
   email: string
@@ -219,14 +226,21 @@ export class ContactService {
         .returning()
       if (!row) throw new Error('insert returned no row')
       await this.applySuppressions(app, [row.email])
-      return this.get(app, row.id)
+      const created = await this.get(app, row.id)
+      await recordAudienceEvents(this.db, app.id, 'contact.created', [serializeContact(created)])
+      return created
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict(`A contact with ${input.email} already exists`)
       throw err
     }
   }
 
-  async update(app: App, ref: string, input: UpdateContactInput): Promise<Contact> {
+  async update(
+    app: App,
+    ref: string,
+    input: UpdateContactInput,
+    ctx: ContactEventContext = {},
+  ): Promise<Contact> {
     const current = await this.get(app, ref)
     const set: Partial<typeof contacts.$inferInsert> = {}
     if (input.email !== undefined) set.email = input.email
@@ -262,7 +276,9 @@ export class ContactService {
         .returning()
       if (!row) throw notFound('Contact')
       if (set.email || set.status === 'subscribed') await this.applySuppressions(app, [row.email])
-      return this.get(app, row.id)
+      const updated = await this.get(app, row.id)
+      await this.emitChange(app, current, updated, ctx)
+      return updated
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict(`A contact with ${input.email} already exists`)
       throw err
@@ -274,6 +290,24 @@ export class ContactService {
     await this.db
       .delete(contacts)
       .where(and(eq(contacts.appId, app.id), eq(contacts.id, current.id)))
+    await recordAudienceEvents(this.db, app.id, 'contact.deleted', [serializeContact(current)])
+  }
+
+  /** `contact.updated`, plus `contact.subscribed` / `contact.unsubscribed` on a status change. */
+  async emitChange(app: App, before: Contact, after: Contact, ctx: ContactEventContext = {}) {
+    const data = serializeContact(after)
+    await recordAudienceEvents(this.db, app.id, 'contact.updated', [data])
+    if (before.status === after.status) return
+    const extra = {
+      scope: 'all',
+      topics: [],
+      ...(ctx.broadcastId ? { broadcast_id: ctx.broadcastId } : {}),
+    }
+    if (after.status === 'subscribed') {
+      await recordAudienceEvents(this.db, app.id, 'contact.subscribed', [{ ...data, ...extra }])
+    } else if (after.status === 'unsubscribed' && before.status === 'subscribed') {
+      await recordAudienceEvents(this.db, app.id, 'contact.unsubscribed', [{ ...data, ...extra }])
+    }
   }
 
   /**
@@ -336,7 +370,7 @@ export class ContactService {
         opts.onConflict === 'skip'
           ? await insert
               .onConflictDoNothing({ target: [contacts.appId, contacts.email] })
-              .returning({ email: contacts.email })
+              .returning()
           : await insert
               .onConflictDoUpdate({
                 target: [contacts.appId, contacts.email],
@@ -350,18 +384,53 @@ export class ContactService {
                   updatedAt: sql`now()`,
                 },
               })
-              .returning({ email: contacts.email })
+              .returning()
+      const fresh: Contact[] = []
       for (const d of done) {
         if (existing.has(d.email)) result.updated++
-        else result.created++
+        else {
+          result.created++
+          fresh.push(d)
+        }
       }
       result.skipped += chunk.length - done.length
       await this.applySuppressions(
         app,
         done.map((d) => d.email),
       )
+      // Imports only announce new contacts; updates of existing ones stay quiet.
+      await recordAudienceEvents(this.db, app.id, 'contact.created', fresh.map(serializeContact))
     }
     return result
+  }
+
+  /** Contact counts by status, plus new contacts and unsubscribes in the last 30 days. */
+  async stats(app: App) {
+    const [rows, [recent]] = await Promise.all([
+      this.db
+        .select({ status: contacts.status, n: sql<number>`count(*)::int` })
+        .from(contacts)
+        .where(eq(contacts.appId, app.id))
+        .groupBy(contacts.status),
+      this.db
+        .select({
+          created: sql<number>`count(*) filter (where ${contacts.createdAt} > now() - interval '30 days')::int`,
+          unsubscribed: sql<number>`count(*) filter (where ${contacts.unsubscribedAt} > now() - interval '30 days')::int`,
+        })
+        .from(contacts)
+        .where(eq(contacts.appId, app.id)),
+    ])
+    const by = Object.fromEntries(rows.map((r) => [r.status, Number(r.n)]))
+    const statuses = Object.fromEntries(CONTACT_STATUSES.map((s) => [s, by[s] ?? 0])) as Record<
+      ContactStatus,
+      number
+    >
+    return {
+      object: 'contact_stats' as const,
+      total: Object.values(statuses).reduce((a, b) => a + b, 0),
+      ...statuses,
+      last_30_days: { created: recent?.created ?? 0, unsubscribed: recent?.unsubscribed ?? 0 },
+    }
   }
 
   /** Every contact of the app, oldest first (exports). */

@@ -522,7 +522,7 @@ HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları
 | --- | --- | --- |
 | `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
 | `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
-| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler |
+| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler, kişiler, konular, segmentler, bültenler (`send_broadcast` yıkıcı işaretli) |
 
 Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
 araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,
@@ -669,12 +669,44 @@ adres, konu `[Test]` ile), `POST /:id/send { scheduled_at? }`, `POST /:id/cancel
   `List-Unsubscribe-Post` başlıkları vardır; konu verilmişse yalnız o konudan, yoksa tüm
   bültenlerden çıkarır (B3).
 - İptal edilince sıradaki alıcılar atlanır, kuyruğa girmiş mailler yine teslim edilir.
+- İstatistik: tekil yanıtta ayrıca `engagement: { delivered, bounced, complained, opened, clicked,
+  unsubscribed }` döner (her sayı, o olayı en az bir kez yaşamış alıcı maili). Çıkış linki bülten
+  kimliğini (`b=`) taşır; çıkış o mailin `unsubscribed` olayı olarak yazılır.
+
+### Panel
+
+Uygulama sayfasındaki "Kişiler ve bültenler" linki (konsol ve admin) sekmeleri açar: kişiler
+(sayılar, ekleme, çift onay, CSV içe/dışa aktarma, arama, çıkarma/silme), konular, segmentler
+(koşul oluşturucu), kayıt formları (link ve gömme HTML), bültenler (editör, kişi olarak önizleme,
+test, şimdi/zamanlı gönderim, iptal, istatistik) ve şablonlar (TR/EN editör, önizleme; hazır
+şablonlar salt okunur). Bültenlerin günlük limitteki payı uygulama sayfasından ayarlanır. Mail
+önizlemesi `/console/preview` çerçevesinde, kendi CSP'si ve `sandbox` ile gösterilir; mailin
+içindeki script'ler çalışmaz.
+
+### İstatistik ve webhook'lar
+
+`GET /v1/contacts/stats`: duruma göre kişi sayıları (`total`, `subscribed`, `pending`,
+`unsubscribed`, `bounced`, `complained`) ve son 30 günde eklenen / çıkan kişi sayısı.
+
+Webhook olayları (gövde her zaman `{ type, created_at, data }`):
+
+| Olay | Ne zaman | `data` |
+|---|---|---|
+| `contact.created` | API, form veya içe aktarma yeni kişi ekledi | kişi |
+| `contact.updated` | Kişi API'den ya da tercih merkezinden değişti (içe aktarma güncellemeleri sessiz) | kişi |
+| `contact.deleted` | Kişi silindi | silinmeden önceki kişi |
+| `contact.subscribed` | Çift onay verildi, yeniden abone olundu ya da bir konuya katılındı | kişi + `scope` (`all`/`topic`), `topics` |
+| `contact.unsubscribed` | Tüm bültenlerden ya da bir konudan çıkıldı | kişi + `scope`, `topics`, bülten linkinden geldiyse `broadcast_id` |
+| `broadcast.sent` | Bülten bitti | bülten, `recipients` ve `engagement` ile |
+
+Geri dönme/şikâyet yüzünden kişinin durumu değişirse `email.bounced` / `email.complained` gider,
+ayrı `contact.*` olayı gitmez.
 
 ### Tercih merkezi ve çıkış
 
 `/p/<token>` sayfası kişinin görünür konularını gösterir; seçimleri kaydeder, "hepsinden çık"
 (kişi `unsubscribed` olur, transactional mailler etkilenmez, B3) ve "yeniden abone ol" sunar.
-`/p/<token>/unsubscribe?topic=<id>` tek tık çıkış adresidir (RFC 8058 `List-Unsubscribe-Post`
+`/p/<token>/unsubscribe?topic=<id>&b=<bülten>` tek tık çıkış adresidir (RFC 8058 `List-Unsubscribe-Post`
 ile POST); `topic` varsa yalnız o konudan, yoksa tüm bültenlerden çıkarır. Linkler imzalıdır
 (ADMIN_TOKEN'dan türetilen anahtar), tablo tutulmaz. Bültenler bu linkleri her mailin altına koyar.
 
