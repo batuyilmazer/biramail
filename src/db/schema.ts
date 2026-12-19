@@ -1191,3 +1191,57 @@ export const warmupReports = pgTable(
   },
   (t) => [primaryKey({ columns: [t.day, t.seed] })],
 )
+
+/** DMARC aggregate reports other providers send about mail from our domains (RFC 7489). */
+export const dmarcReports = pgTable(
+  'dmarc_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organization: text('organization').notNull(),
+    reportId: text('report_id').notNull(),
+    domain: text('domain').notNull(),
+    beginAt: timestamp('begin_at', { withTimezone: true }).notNull(),
+    endAt: timestamp('end_at', { withTimezone: true }).notNull(),
+    policy: jsonb('policy').$type<Record<string, unknown>>().notNull(),
+    records: jsonb('records')
+      .$type<
+        {
+          sourceIp: string
+          count: number
+          disposition: string
+          dkim: string
+          spf: string
+          headerFrom: string
+        }[]
+      >()
+      .notNull(),
+    passCount: integer('pass_count').notNull(),
+    failCount: integer('fail_count').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('dmarc_reports_org_report').on(t.organization, t.reportId),
+    index('dmarc_reports_domain_end').on(t.domain, t.endAt),
+  ],
+)
+
+/** SMTP TLS reports about connections to our MX (RFC 8460), by mail or HTTPS. */
+export const tlsReports = pgTable(
+  'tls_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organization: text('organization').notNull(),
+    reportId: text('report_id').notNull(),
+    beginAt: timestamp('begin_at', { withTimezone: true }),
+    endAt: timestamp('end_at', { withTimezone: true }),
+    policies: jsonb('policies').$type<Record<string, unknown>[]>().notNull(),
+    successCount: integer('success_count').notNull(),
+    failureCount: integer('failure_count').notNull(),
+    via: text('via').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('tls_reports_org_report').on(t.organization, t.reportId),
+    index('tls_reports_end').on(t.endAt),
+  ],
+)

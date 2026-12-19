@@ -15,7 +15,7 @@ import { AccountAuthenticator } from './jmap/auth.js'
 import { PushHub } from './jmap/push.js'
 import { setBaseDomain } from './lib/base-domain.js'
 import { setBrandName } from './lib/brand.js'
-import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
+import { DMARC_REPORT_LOCAL_PART, TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
 import { setAllowPrivateTargets } from './lib/safe-http.js'
 import { TlsFiles, waitForFiles } from './lib/tls-files.js'
@@ -36,6 +36,7 @@ import { MessageStore } from './services/messages.js'
 import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
 import { QuotaService } from './services/quota.js'
+import { ReportService } from './services/reports.js'
 import { VacationService } from './services/vacation.js'
 import { WarmupService } from './services/warmup.js'
 import { createInboundSmtp } from './smtp/inbound.js'
@@ -140,6 +141,8 @@ const smtp =
         spam: rspamd,
         forwarding: { forwarder, srs },
         tlsReportAddress: `${TLS_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
+        dmarcReportAddress: `${DMARC_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
+        reports: new ReportService(db),
         quota: new QuotaService(db, logger),
         vacation: new VacationService(db, inboundQueue, logger),
         ipLimits: {
