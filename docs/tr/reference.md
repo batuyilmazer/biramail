@@ -683,6 +683,16 @@ test, şimdi/zamanlı gönderim, iptal, istatistik) ve şablonlar (TR/EN editör
 önizlemesi `/console/preview` çerçevesinde, kendi CSP'si ve `sandbox` ile gösterilir; mailin
 içindeki script'ler çalışmaz.
 
+### React ve diğer framework'ler
+
+SDK `emails.send`, `batch.send`, `broadcasts.create/update` ve `templates.create/update/push` içinde
+`react: <Bileşen />` alır. Bileşen uygulamanın kendi sürecinde `react-dom/server` ile HTML'e
+çevrilir (düz metin de üretilir); sunucu yalnız HTML alır, kod çalıştırmaz, dış servis yoktur.
+`react`/`react-dom` isteğe bağlı peer bağımlılıktır. Şablon ve bültenlerde yer tutucu için
+`v('first_name', 'yedek')` → `{{first_name|yedek}}`. `templates.push` yoksa oluşturur, varsa
+içeriği değiştirir (deploy betiğinde kullanılabilir). Vue, Svelte, Solid, Astro, Angular için
+kendi sunucu render'ıyla `html` üretilir: [email-frameworks.md](../email-frameworks.md).
+
 ### İstatistik ve webhook'lar
 
 `GET /v1/contacts/stats`: duruma göre kişi sayıları (`total`, `subscribed`, `pending`,

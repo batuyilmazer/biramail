@@ -179,6 +179,8 @@ biramail-only codes you may see: `feature_disabled` (403, the operator turned a 
 - `GET /v1/emails` pages with `next_cursor` / `cursor` instead of `has_more`.
 - `last_event` can also be `queued`, `deferred`, `canceled` or `expired`, and `GET /v1/emails/:id`
   adds per-recipient status under `recipients`.
+- `react` works the same in the biramail SDK and is rendered in your process with
+  `react-dom/server` (no extra render package). See [React and other frameworks](email-frameworks.md).
 - Contacts, segments, topics and broadcasts exist with one audience per app (no audience ids)
   and `{{first_name}}`-style placeholders. See [Newsletters](newsletters.md#coming-from-resend).
 - Domains: `/v1/domains` takes `{ "domain" }` and verifies by TXT record. Its shape differs from
