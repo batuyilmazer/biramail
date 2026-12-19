@@ -4,7 +4,8 @@
 #
 #   biramail setup [flags]     write or change the install folder (asks, or flags + --yes)
 #   biramail up | down | restart | status | logs [service]
-#   biramail update [--tag T]  pull the image and restart; rolls back if the new one is unhealthy
+#   biramail update [--tag T] [--all]  pull the app image and restart; rolls back if unhealthy
+#                              (--all also pulls PostgreSQL, Rspamd, Redis, ... and restarts them)
 #   biramail backup            database + mail store + config into <dir>/backups/<time>
 #   biramail restore <path>    put a backup back (stops the app while it runs)
 #   biramail dns [flags]       DNS records (table, --format zone, --json, --cloudflare-token)
@@ -126,10 +127,12 @@ cmd_up() {
 cmd_update() {
   need_install
   new_tag=""
+  all=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --tag) new_tag=$2; shift 2 ;;
       --tag=*) new_tag=${1#--tag=}; shift ;;
+      --all) all=yes; shift ;;
       *) die "update: unknown option $1" ;;
     esac
   done
@@ -141,7 +144,9 @@ cmd_update() {
     [ -n "$new_tag" ] && set_env "$DIR/.env" BIRAMAIL_TAG "$old_tag"
     die "could not pull $wanted; nothing changed"
   fi
-  compose pull --ignore-pull-failures 2>/dev/null || true
+  # The other services (database, spam filter) keep their images unless asked: a new
+  # postgres or rspamd build restarts them, and a rollback only covers the app.
+  [ -n "$all" ] && { compose pull --ignore-pull-failures 2>/dev/null || true; }
   # Compose files of the new version (changed ones are kept as .bak). The current ones are
   # kept aside so a rollback runs the old image with the files it came with.
   prev="$DIR/.update-prev"
