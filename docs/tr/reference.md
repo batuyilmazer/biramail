@@ -669,12 +669,34 @@ adres, konu `[Test]` ile), `POST /:id/send { scheduled_at? }`, `POST /:id/cancel
   `List-Unsubscribe-Post` başlıkları vardır; konu verilmişse yalnız o konudan, yoksa tüm
   bültenlerden çıkarır (B3).
 - İptal edilince sıradaki alıcılar atlanır, kuyruğa girmiş mailler yine teslim edilir.
+- İstatistik: tekil yanıtta ayrıca `engagement: { delivered, bounced, complained, opened, clicked,
+  unsubscribed }` döner (her sayı, o olayı en az bir kez yaşamış alıcı maili). Çıkış linki bülten
+  kimliğini (`b=`) taşır; çıkış o mailin `unsubscribed` olayı olarak yazılır.
+
+### İstatistik ve webhook'lar
+
+`GET /v1/contacts/stats`: duruma göre kişi sayıları (`total`, `subscribed`, `pending`,
+`unsubscribed`, `bounced`, `complained`) ve son 30 günde eklenen / çıkan kişi sayısı.
+
+Webhook olayları (gövde her zaman `{ type, created_at, data }`):
+
+| Olay | Ne zaman | `data` |
+|---|---|---|
+| `contact.created` | API, form veya içe aktarma yeni kişi ekledi | kişi |
+| `contact.updated` | Kişi API'den ya da tercih merkezinden değişti (içe aktarma güncellemeleri sessiz) | kişi |
+| `contact.deleted` | Kişi silindi | silinmeden önceki kişi |
+| `contact.subscribed` | Çift onay verildi, yeniden abone olundu ya da bir konuya katılındı | kişi + `scope` (`all`/`topic`), `topics` |
+| `contact.unsubscribed` | Tüm bültenlerden ya da bir konudan çıkıldı | kişi + `scope`, `topics`, bülten linkinden geldiyse `broadcast_id` |
+| `broadcast.sent` | Bülten bitti | bülten, `recipients` ve `engagement` ile |
+
+Geri dönme/şikâyet yüzünden kişinin durumu değişirse `email.bounced` / `email.complained` gider,
+ayrı `contact.*` olayı gitmez.
 
 ### Tercih merkezi ve çıkış
 
 `/p/<token>` sayfası kişinin görünür konularını gösterir; seçimleri kaydeder, "hepsinden çık"
 (kişi `unsubscribed` olur, transactional mailler etkilenmez, B3) ve "yeniden abone ol" sunar.
-`/p/<token>/unsubscribe?topic=<id>` tek tık çıkış adresidir (RFC 8058 `List-Unsubscribe-Post`
+`/p/<token>/unsubscribe?topic=<id>&b=<bülten>` tek tık çıkış adresidir (RFC 8058 `List-Unsubscribe-Post`
 ile POST); `topic` varsa yalnız o konudan, yoksa tüm bültenlerden çıkarır. Linkler imzalıdır
 (ADMIN_TOKEN'dan türetilen anahtar), tablo tutulmaz. Bültenler bu linkleri her mailin altına koyar.
 

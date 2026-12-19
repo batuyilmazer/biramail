@@ -308,7 +308,11 @@ export function subscribeRoutes(
         const lang = (view.contact.language as Language | null) ?? installLanguage()
         const topicId = c.req.query('topic')
         const name = await service.topicName(view, topicId)
-        const q = name && topicId ? `?topic=${encodeURIComponent(topicId)}` : ''
+        const params = new URLSearchParams()
+        if (name && topicId) params.set('topic', topicId)
+        const broadcastId = c.req.query('b')
+        if (broadcastId) params.set('b', broadcastId)
+        const q = params.size ? `?${params}` : ''
         const question = name
           ? tf('Stop getting "{topic}"?', { topic: name }, lang)
           : tf('Stop all newsletters of {app}?', { app: view.app.name }, lang)
@@ -317,7 +321,7 @@ export function subscribeRoutes(
           lang,
           t('Unsubscribe', lang),
           `<h1 style="font-size:1.3rem;margin:0 0 1rem">${esc(question)}</h1>` +
-            `<form method="post" action="/p/${esc(c.req.param('token'))}/unsubscribe${q}"><button type="submit" style="${BUTTON}">${esc(t('Unsubscribe', lang))}</button></form>` +
+            `<form method="post" action="/p/${esc(c.req.param('token'))}/unsubscribe${esc(q)}"><button type="submit" style="${BUTTON}">${esc(t('Unsubscribe', lang))}</button></form>` +
             `<p><a href="/p/${esc(c.req.param('token'))}">${esc(t('Manage preferences', lang))}</a></p>`,
         )
       })
@@ -326,7 +330,7 @@ export function subscribeRoutes(
         const view = await service.preferences(token)
         if (!view) return invalid(c)
         const lang = (view.contact.language as Language | null) ?? installLanguage()
-        const what = await service.oneClick(view, c.req.query('topic'))
+        const what = await service.oneClick(view, c.req.query('topic'), c.req.query('b'))
         logger.info('unsubscribed', { app_id: view.app.id, scope: what.scope })
         const text = what.topic
           ? tf('You left "{topic}".', { topic: what.topic }, lang)

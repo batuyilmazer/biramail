@@ -194,6 +194,7 @@ export function v1ContactRoutes(
         c.header('content-type', 'text/csv; charset=utf-8')
         return c.body(csv)
       })
+      .get('/stats', async (c) => c.json(await service.stats(c.get('app'))))
       .get('/:ref', async (c) =>
         c.json({ contact: serializeContact(await service.get(c.get('app'), c.req.param('ref'))) }),
       )

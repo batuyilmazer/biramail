@@ -11,6 +11,7 @@ import {
   broadcasts,
   type Contact,
   contacts,
+  emailEvents,
   type Segment,
   type TemplateVariant,
   type Topic,
@@ -21,6 +22,7 @@ import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import { escapeHtml, type Language, TemplateError } from '../templates/index.js'
 import { renderContent } from '../templates/stored.js'
+import { recordAudienceEvents } from '../webhooks/events.js'
 import type { AudienceService } from './audiences.js'
 import { assertOwnAddress } from './domains.js'
 import type { EmailService } from './emails.js'
@@ -56,10 +58,22 @@ export const createBroadcastSchema = z.object(fields).strict()
 export const updateBroadcastSchema = z.object(fields).partial().strict()
 type Input = z.infer<typeof updateBroadcastSchema>
 
-export function serializeBroadcast(
-  b: Broadcast,
-  stats?: { pending: number; sent: number; skipped: number; failed: number },
-) {
+/** Delivery events counted once per recipient mail. */
+const ENGAGEMENT = [
+  'delivered',
+  'bounced',
+  'complained',
+  'opened',
+  'clicked',
+  'unsubscribed',
+] as const
+
+export interface BroadcastStats {
+  recipients: { pending: number; sent: number; skipped: number; failed: number }
+  engagement: Record<(typeof ENGAGEMENT)[number], number>
+}
+
+export function serializeBroadcast(b: Broadcast, stats?: BroadcastStats) {
   return {
     object: 'broadcast' as const,
     id: b.id,
@@ -78,7 +92,7 @@ export function serializeBroadcast(
     completed_at: b.completedAt?.toISOString() ?? null,
     canceled_at: b.canceledAt?.toISOString() ?? null,
     recipient_count: b.recipientCount,
-    ...(stats ? { recipients: stats } : {}),
+    ...(stats ?? {}),
     created_at: b.createdAt.toISOString(),
     updated_at: b.updatedAt.toISOString(),
   }
@@ -147,18 +161,40 @@ export class BroadcastService {
     return b
   }
 
-  async stats(b: Broadcast) {
-    const rows = await this.db
-      .select({ status: broadcastRecipients.status, n: count() })
-      .from(broadcastRecipients)
-      .where(eq(broadcastRecipients.broadcastId, b.id))
-      .groupBy(broadcastRecipients.status)
+  async stats(b: Broadcast): Promise<BroadcastStats> {
+    const [rows, events] = await Promise.all([
+      this.db
+        .select({ status: broadcastRecipients.status, n: count() })
+        .from(broadcastRecipients)
+        .where(eq(broadcastRecipients.broadcastId, b.id))
+        .groupBy(broadcastRecipients.status),
+      this.db
+        .select({
+          type: emailEvents.type,
+          n: sql<number>`count(distinct ${emailEvents.messageId})::int`,
+        })
+        .from(broadcastRecipients)
+        .innerJoin(emailEvents, eq(emailEvents.messageId, broadcastRecipients.emailId))
+        .where(
+          and(
+            eq(broadcastRecipients.broadcastId, b.id),
+            inArray(emailEvents.type, [...ENGAGEMENT]),
+          ),
+        )
+        .groupBy(emailEvents.type),
+    ])
     const by = Object.fromEntries(rows.map((r) => [r.status, Number(r.n)]))
+    const ev = Object.fromEntries(events.map((r) => [r.type, Number(r.n)]))
     return {
-      pending: by.pending ?? 0,
-      sent: by.sent ?? 0,
-      skipped: by.skipped ?? 0,
-      failed: by.failed ?? 0,
+      recipients: {
+        pending: by.pending ?? 0,
+        sent: by.sent ?? 0,
+        skipped: by.skipped ?? 0,
+        failed: by.failed ?? 0,
+      },
+      engagement: Object.fromEntries(
+        ENGAGEMENT.map((k) => [k, ev[k] ?? 0]),
+      ) as BroadcastStats['engagement'],
     }
   }
 
@@ -415,7 +451,8 @@ export class BroadcastService {
     opts: { test?: boolean; topic?: Topic | null },
   ) {
     const prefs = this.deps.subscriptions.preferenceUrl(app, contact)
-    const unsubscribe = `${prefs}/unsubscribe${opts.topic ? `?topic=${opts.topic.id}` : ''}`
+    const query = new URLSearchParams({ ...(opts.topic ? { topic: opts.topic.id } : {}), b: b.id })
+    const unsubscribe = `${prefs}/unsubscribe?${query}`
     const rendered = await this.renderFor(app, b, tpl, contact, {
       unsubscribe,
       preferences: prefs,
@@ -591,11 +628,17 @@ export class BroadcastService {
       )
       .limit(BATCH)
     if (!pending.length) {
-      await this.db
+      const [done] = await this.db
         .update(broadcasts)
         .set({ status: 'sent', completedAt: this.now() })
         .where(and(eq(broadcasts.id, b.id), eq(broadcasts.status, 'sending')))
-      this.deps.logger.info('broadcast sent', { app_id: app.id, broadcast_id: b.id })
+        .returning()
+      if (done) {
+        this.deps.logger.info('broadcast sent', { app_id: app.id, broadcast_id: b.id })
+        await recordAudienceEvents(this.db, app.id, 'broadcast.sent', [
+          serializeBroadcast(done, await this.stats(done)),
+        ])
+      }
       return 0
     }
     let budget = await this.budget(app)
