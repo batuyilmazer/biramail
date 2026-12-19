@@ -7,7 +7,14 @@ import { LANGUAGES } from '../templates/index.js'
 
 export const MAX_CONTACTS_PER_APP = 100_000
 export const MAX_IMPORT_ROWS = 10_000
-export const CONTACT_STATUSES = ['subscribed', 'unsubscribed', 'bounced', 'complained'] as const
+/** `pending`: waits for its double opt-in confirmation and gets no broadcasts. */
+export const CONTACT_STATUSES = [
+  'subscribed',
+  'pending',
+  'unsubscribed',
+  'bounced',
+  'complained',
+] as const
 export type ContactStatus = (typeof CONTACT_STATUSES)[number]
 
 /** Property names double as template variables (`{{plan}}`), so they follow the same rule. */
@@ -182,12 +189,18 @@ export class ContactService {
              unsubscribed_at = coalesce(c.unsubscribed_at, now())
         from ${suppressions} s
        where c.app_id = ${app.id} and s.app_id = c.app_id and s.address = c.email
-         and c.status = 'subscribed'
+         and c.status in ('subscribed', 'pending')
          and ${inArray(sql`c.email`, emails)}
     `)
   }
 
-  async create(app: App, input: CreateContactInput, source = 'api'): Promise<Contact> {
+  /** `pending`: the contact waits for its double opt-in confirmation. */
+  async create(
+    app: App,
+    input: CreateContactInput,
+    source = 'api',
+    opts: { pending?: boolean } = {},
+  ): Promise<Contact> {
     await this.assertRoom(app, 1)
     try {
       const [row] = await this.db
@@ -199,7 +212,7 @@ export class ContactService {
           lastName: input.last_name ?? null,
           language: input.language ?? null,
           properties: input.properties ?? {},
-          status: input.unsubscribed ? 'unsubscribed' : 'subscribed',
+          status: input.unsubscribed ? 'unsubscribed' : opts.pending ? 'pending' : 'subscribed',
           unsubscribedAt: input.unsubscribed ? new Date() : null,
           source,
         })
@@ -226,11 +239,11 @@ export class ContactService {
       for (const [k, v] of Object.entries(input.properties)) if (v === null) delete merged[k]
       set.properties = merged
     }
-    if (input.unsubscribed === true && current.status === 'subscribed') {
+    if (input.unsubscribed === true && ['subscribed', 'pending'].includes(current.status)) {
       set.status = 'unsubscribed'
       set.unsubscribedAt = new Date()
     } else if (input.unsubscribed === false && current.status !== 'subscribed') {
-      if (current.status !== 'unsubscribed') {
+      if (current.status !== 'unsubscribed' && current.status !== 'pending') {
         throw new ApiError(
           422,
           'contact_suppressed',

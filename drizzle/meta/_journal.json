@@ -232,6 +232,13 @@
       "when": 1797675358207,
       "tag": "0032_topics_segments",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797675754010,
+      "tag": "0033_signup_forms",
+      "breakpoints": true
     }
   ]
 }

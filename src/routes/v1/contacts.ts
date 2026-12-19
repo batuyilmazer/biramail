@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { parseCsv, toCsv } from '../../lib/csv.js'
 import { ApiError } from '../../lib/errors.js'
 import { requireFeature } from '../../lib/features.js'
+import { publicUrlSchema } from '../../lib/safe-http.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import type { AudienceService } from '../../services/audiences.js'
 import {
@@ -14,6 +15,7 @@ import {
   serializeContact,
   updateContactSchema,
 } from '../../services/contacts.js'
+import type { SubscriptionService } from '../../services/subscriptions.js'
 import type { AppEnv } from '../../types.js'
 
 const ListQuery = z.object({
@@ -32,6 +34,17 @@ const TopicsBody = z.object({
     .array(z.object({ id: z.uuid(), subscribed: z.boolean() }))
     .min(1)
     .max(50),
+})
+/**
+ * `double_opt_in`: the contact starts `pending` and gets a confirmation mail (decision B2:
+ * optional through the API); its `topics` are joined on confirmation. `segments` are joined
+ * right away.
+ */
+const CreateBody = createContactSchema.extend({
+  double_opt_in: z.boolean().optional(),
+  topics: z.array(z.uuid()).max(50).optional(),
+  segments: z.array(z.uuid()).max(50).optional(),
+  redirect_url: publicUrlSchema.optional(),
 })
 const ExportQuery = z.object({ format: z.enum(['csv', 'json']).default('csv') })
 
@@ -71,7 +84,11 @@ function csvRows(text: string): unknown[] {
 }
 
 /** `/v1/contacts`: the people an app sends broadcasts to. */
-export function v1ContactRoutes(service: ContactService, audiences: AudienceService) {
+export function v1ContactRoutes(
+  service: ContactService,
+  audiences: AudienceService,
+  subscriptions: SubscriptionService,
+) {
   const importLimit = bodyLimit({
     maxSize: MAX_IMPORT_BYTES,
     onError: () => {
@@ -90,9 +107,45 @@ export function v1ContactRoutes(service: ContactService, audiences: AudienceServ
         return c.json({ object: 'list', ...(await service.list(c.get('app'), q)) })
       })
       .post('/', async (c) => {
-        const body = await parseBody(c, createContactSchema)
-        const contact = await service.create(c.get('app'), body)
-        return c.json({ contact: serializeContact(contact) }, 201)
+        const { double_opt_in, topics, segments, redirect_url, ...fields } = await parseBody(
+          c,
+          CreateBody,
+        )
+        const app = c.get('app')
+        const pending = double_opt_in === true && !fields.unsubscribed
+        for (const id of segments ?? []) await audiences.getSegment(app, id)
+        if (topics?.length) {
+          const own = new Set((await audiences.listTopics(app)).map((t) => t.id))
+          const unknown = topics.filter((id) => !own.has(id))
+          if (unknown.length) {
+            throw new ApiError(422, 'validation_error', `Unknown topic: ${unknown.join(', ')}`)
+          }
+        }
+        const contact = await service.create(app, fields, 'api', { pending })
+        // Segment membership alone sends nothing (pending contacts get no broadcasts).
+        for (const id of segments ?? []) {
+          await audiences.addToSegment(app, await audiences.getSegment(app, id), [contact.id])
+        }
+        let confirmationEmailId: string | null = null
+        if (pending && contact.status === 'pending') {
+          confirmationEmailId = await subscriptions.sendConfirmation(app, contact, {
+            topicIds: topics,
+            redirectUrl: redirect_url ?? null,
+          })
+        } else if (!pending && topics?.length) {
+          await audiences.setContactTopics(
+            app,
+            contact,
+            topics.map((id) => ({ id, subscribed: true })),
+          )
+        }
+        return c.json(
+          {
+            contact: serializeContact(await service.get(app, contact.id)),
+            ...(pending ? { confirmation_email_id: confirmationEmailId } : {}),
+          },
+          201,
+        )
       })
       // JSON `{ contacts: [...] }` or a CSV file (`Content-Type: text/csv`).
       .post('/import', importLimit, async (c) => {

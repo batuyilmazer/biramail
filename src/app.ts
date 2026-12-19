@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { AdminSessions, GuestSessions } from './admin/session.js'
+import { AudienceTokens } from './audiences/tokens.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { setBaseDomain } from './lib/base-domain.js'
@@ -25,6 +26,7 @@ import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { consoleOAuthRoutes, oauthRoutes } from './routes/oauth.js'
+import { subscribeRoutes } from './routes/subscribe.js'
 import { trackingRoutes } from './routes/tracking.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountSettingsRoutes } from './routes/v1/account-settings.js'
@@ -36,6 +38,7 @@ import { v1CatchAllRoutes } from './routes/v1/catch-all.js'
 import { v1ContactRoutes } from './routes/v1/contacts.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
+import { v1FormRoutes } from './routes/v1/forms.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
 import { v1MagicLinkRoutes } from './routes/v1/magic-links.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
@@ -56,6 +59,7 @@ import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
+import { SubscriptionService } from './services/subscriptions.js'
 import { TemplateService } from './services/templates.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
@@ -173,7 +177,18 @@ export function createApp({
   const templateRoutes = v1TemplateRoutes(templates)
   const contactService = new ContactService(db)
   const audiences = new AudienceService(db)
-  const contactRoutes = v1ContactRoutes(contactService, audiences)
+  const subscriptions = new SubscriptionService(db, {
+    contacts: contactService,
+    audiences,
+    emails,
+    queue,
+    tokens: new AudienceTokens(
+      createHmac('sha256', config.ADMIN_TOKEN).update('audiences').digest('hex'),
+    ),
+    baseUrl: publicApiUrl.replace(/\/+$/, ''),
+  })
+  const contactRoutes = v1ContactRoutes(contactService, audiences, subscriptions)
+  const formRoutes = v1FormRoutes(subscriptions, publicApiUrl.replace(/\/+$/, ''))
   const topicRoutes = v1TopicRoutes(audiences)
   const segmentRoutes = v1SegmentRoutes(audiences, contactService)
   const setup = new SetupService({
@@ -273,6 +288,7 @@ export function createApp({
         ['/contacts', contactRoutes],
         ['/topics', topicRoutes],
         ['/segments', segmentRoutes],
+        ['/forms', formRoutes],
       ],
     }),
   )
@@ -310,6 +326,7 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/contacts', contactRoutes)
   app.route('/admin/apps/:appId/v1/topics', topicRoutes)
   app.route('/admin/apps/:appId/v1/segments', segmentRoutes)
+  app.route('/admin/apps/:appId/v1/forms', formRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -348,6 +365,8 @@ export function createApp({
   // Public: one-click unsubscribe links in mail (RFC 8058).
   app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))
   app.route('/t', trackingRoutes(db, trackingTokens, logger))
+  // Public: signup forms, double opt-in and the preference center.
+  app.route('/', subscribeRoutes(subscriptions, logger))
 
   // Public: invite holders have no API key. Must stay above the API key middleware.
   app.route('/v1/signup', v1SignupRoutes(invites))
@@ -362,6 +381,7 @@ export function createApp({
   app.route('/v1/contacts', contactRoutes)
   app.route('/v1/topics', topicRoutes)
   app.route('/v1/segments', segmentRoutes)
+  app.route('/v1/forms', formRoutes)
   app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
