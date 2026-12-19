@@ -294,10 +294,10 @@ paths:
     get:
       operationId: listTemplates
       tags: [Templates]
-      summary: List built-in templates
+      summary: List built-in and stored templates
       responses:
         "200":
-          description: Templates and their variables.
+          description: "Built-in templates (`type: builtin`) followed by the app's own (`type: custom`)."
           content:
             application/json:
               schema:
@@ -306,18 +306,118 @@ paths:
                   templates:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        name: { $ref: "#/components/schemas/TemplateName" }
-                        description: { type: string }
-                        languages: { type: array, items: { type: string, enum: [tr, en] } }
-                        variables:
-                          type: array
-                          items:
-                            type: object
-                            properties:
-                              name: { type: string }
-                              required: { type: boolean }
+                      oneOf:
+                        - { $ref: "#/components/schemas/BuiltinTemplate" }
+                        - { $ref: "#/components/schemas/StoredTemplate" }
+    post:
+      operationId: createTemplate
+      tags: [Templates]
+      summary: Store a template
+      description: |
+        Content is Markdown (rendered into the ready layout) or raw HTML, with `{{variable}}`
+        placeholders; `{{variable|fallback}}` prints the fallback when the variable is missing or
+        empty. `{{app_name}}` is always available. Give the content per language in `languages`,
+        or for one language directly as `subject` + `markdown`/`html` (+ `text`), stored under
+        `language`. Names are unique per app and cannot be a built-in name. At most 200 per app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TemplateInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The stored template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { template: { $ref: "#/components/schemas/StoredTemplate" } }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/templates/preview:
+    post:
+      operationId: previewTemplateDraft
+      tags: [Templates]
+      summary: Render unsaved template content
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TemplateInput" }
+                - type: object
+                  properties:
+                    variables: { type: object, additionalProperties: true }
+                    preview_language: { type: string, enum: [tr, en] }
+      responses:
+        "200": { $ref: "#/components/responses/RenderedEmail" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/templates/{name}:
+    parameters:
+      - {
+          name: name,
+          in: path,
+          required: true,
+          description: "Built-in name, or the name or id of a stored template.",
+          schema: { type: string },
+        }
+    get:
+      operationId: getTemplate
+      tags: [Templates]
+      summary: Get a template
+      responses:
+        "200":
+          description: The template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  template:
+                    oneOf:
+                      - { $ref: "#/components/schemas/BuiltinTemplate" }
+                      - { $ref: "#/components/schemas/StoredTemplate" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateTemplate
+      tags: [Templates]
+      summary: Change a stored template
+      description: |
+        Flat fields change the variant of `language` (default: the current default language) and
+        keep the other languages; `languages` replaces all content; `language` alone changes the
+        default. Built-in templates answer `422 builtin_template`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TemplateInput" }
+                - type: object
+                  properties: { description: { type: [string, "null"] } }
+      responses:
+        "200":
+          description: The changed template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { template: { $ref: "#/components/schemas/StoredTemplate" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      operationId: deleteTemplate
+      tags: [Templates]
+      summary: Delete a stored template
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: "`builtin_template`: built-in templates cannot be deleted." }
   /v1/templates/{name}/preview:
     post:
       operationId: previewTemplate
@@ -328,7 +428,8 @@ paths:
             name: name,
             in: path,
             required: true,
-            schema: { $ref: "#/components/schemas/TemplateName" },
+            description: "Built-in name, or the name or id of a stored template.",
+            schema: { type: string },
           }
       requestBody:
         content:
@@ -339,16 +440,8 @@ paths:
                 variables: { type: object, additionalProperties: true }
                 language: { type: string, enum: [tr, en] }
       responses:
-        "200":
-          description: The rendered email.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  subject: { type: string }
-                  html: { type: string }
-                  text: { type: string }
+        "200": { $ref: "#/components/responses/RenderedEmail" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
   /v1/accounts:
@@ -1413,6 +1506,16 @@ components:
         key with a different body gets `422`; while the first request runs, `409`.
       schema: { type: string, minLength: 1, maxLength: 256 }
   responses:
+    RenderedEmail:
+      description: The rendered email.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              subject: { type: string }
+              html: { type: string }
+              text: { type: string }
     Unauthorized:
       description: Missing or invalid credentials.
       content:
@@ -1472,7 +1575,97 @@ components:
           items: { type: string }
     TemplateName:
       type: string
-      enum: [verify_email, verification_code, password_reset, magic_link, invite, notice]
+      description: A built-in name (see the enum), or the name or id of one of the app's stored templates.
+      examples:
+        [
+          verify_email,
+          verification_code,
+          password_reset,
+          magic_link,
+          invite,
+          notice,
+          welcome,
+          subscribe_confirm,
+          newsletter,
+          login_alert,
+          receipt,
+        ]
+    BuiltinTemplate:
+      type: object
+      properties:
+        name:
+          type: string
+          enum:
+            [
+              verify_email,
+              verification_code,
+              password_reset,
+              magic_link,
+              invite,
+              notice,
+              welcome,
+              subscribe_confirm,
+              newsletter,
+              login_alert,
+              receipt,
+            ]
+        type: { type: string, enum: [builtin] }
+        description: { type: string }
+        languages: { type: array, items: { type: string, enum: [tr, en] } }
+        variables:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              required: { type: boolean }
+    TemplateContent:
+      type: object
+      required: [subject]
+      description: One language version. Exactly one of `markdown` and `html`.
+      properties:
+        subject: { type: string, maxLength: 500 }
+        markdown: { type: string }
+        html: { type: string }
+        text: { type: string, description: "Plain-text part; derived from the body when missing." }
+    TemplateInput:
+      type: object
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" }
+        description: { type: string, maxLength: 500 }
+        language: { type: string, enum: [tr, en], description: "Default language." }
+        subject: { type: string }
+        markdown: { type: string }
+        html: { type: string }
+        text: { type: string }
+        languages:
+          type: object
+          properties:
+            tr: { $ref: "#/components/schemas/TemplateContent" }
+            en: { $ref: "#/components/schemas/TemplateContent" }
+    StoredTemplate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, enum: [custom] }
+        description: { type: [string, "null"] }
+        default_language: { type: string, enum: [tr, en] }
+        languages: { type: array, items: { type: string, enum: [tr, en] } }
+        variables:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              required: { type: boolean, description: "false when every use has a fallback" }
+        content:
+          type: object
+          properties:
+            tr: { $ref: "#/components/schemas/TemplateContent" }
+            en: { $ref: "#/components/schemas/TemplateContent" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     TemplateRef:
       type: object
       required: [name]

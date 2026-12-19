@@ -1,9 +1,11 @@
 import { z } from 'zod'
-import type { App } from '../db/schema.js'
+import type { App, AppTemplate } from '../db/schema.js'
 import { assertFeature } from '../lib/features.js'
-import { LANGUAGES, type Language, render, TemplateError } from './index.js'
+import { LANGUAGES, type Language, type Rendered, render, TemplateError } from './index.js'
+import { renderStored } from './stored.js'
 
 const TemplateRef = z.object({
+  /** A built-in name, or the name or id of one of the app's stored templates. */
   name: z.string().min(1).max(64),
   variables: z.record(z.string(), z.unknown()).optional(),
   language: z.enum(LANGUAGES).optional(),
@@ -23,6 +25,7 @@ export const AUTH_TEMPLATES = new Set([
   'password_reset',
   'magic_link',
   'invite',
+  'subscribe_confirm',
 ])
 
 /**
@@ -45,7 +48,12 @@ export function templateTtl(
  * Turns `{ template: { name, variables, language } }` in a send request into `subject`, `html` and
  * `text` before the normal validation runs. A `subject` given in the request wins.
  */
-export function expandTemplate(raw: unknown, appName: string, ctx: z.RefinementCtx): unknown {
+export function expandTemplate(
+  raw: unknown,
+  appName: string,
+  ctx: z.RefinementCtx,
+  stored: ReadonlyMap<string, AppTemplate> = new Map(),
+): unknown {
   if (typeof raw !== 'object' || raw === null || !('template' in raw)) return raw
   const { template, ...rest } = raw as Record<string, unknown>
   const ref = TemplateRef.safeParse(template)
@@ -64,10 +72,13 @@ export function expandTemplate(raw: unknown, appName: string, ctx: z.RefinementC
     return z.NEVER
   }
   try {
-    const out = render(ref.data.name, ref.data.variables, {
-      language: ref.data.language as Language | undefined,
-      appName,
-    })
+    const own = stored.get(ref.data.name)
+    const opts = { language: ref.data.language as Language | undefined, appName }
+    const out: Rendered = own
+      ? renderStored(own, ref.data.variables, opts)
+      : render(ref.data.name, ref.data.variables, opts)
+    if (own)
+      return { ...rest, subject: rest.subject ?? out.subject, html: out.html, text: out.text }
     const ttl = rest.ttl ?? templateTtl(ref.data.name, ref.data.variables)
     return {
       ...rest,
@@ -86,6 +97,15 @@ export function expandTemplate(raw: unknown, appName: string, ctx: z.RefinementC
   }
 }
 
+/** Template names a send request refers to (to load the app's stored templates first). */
+export function templateNames(raw: unknown): string[] {
+  const items = Array.isArray(raw) ? raw : [raw]
+  return items.flatMap((i) => {
+    const name = (i as { template?: { name?: unknown } } | null)?.template?.name
+    return typeof name === 'string' ? [name] : []
+  })
+}
+
 /**
  * `schema` with templates expanded first; for arrays, each entry. A template in the request of
  * an app without the `templates` feature throws 403 `feature_disabled`.
@@ -94,12 +114,13 @@ export function withTemplates<T extends z.ZodType>(
   schema: T,
   app: Pick<App, 'name' | 'features'>,
   array = false,
+  stored?: ReadonlyMap<string, AppTemplate>,
 ) {
   const expand = (item: unknown, ctx: z.RefinementCtx) => {
     if (typeof item === 'object' && item !== null && 'template' in item) {
       assertFeature(app, 'templates')
     }
-    return expandTemplate(item, app.name, ctx)
+    return expandTemplate(item, app.name, ctx, stored)
   }
   return z
     .unknown()

@@ -7,7 +7,8 @@ import { ApiError } from '../../lib/errors.js'
 import { withIdempotency } from '../../lib/idempotency.js'
 import { parseWith } from '../../lib/validation.js'
 import { batchEmailSchema, type EmailService, sendEmailSchema } from '../../services/emails.js'
-import { withTemplates } from '../../templates/expand.js'
+import type { TemplateService } from '../../services/templates.js'
+import { templateNames, withTemplates } from '../../templates/expand.js'
 import type { AppEnv } from '../../types.js'
 
 const ListQuery = z.object({
@@ -17,7 +18,10 @@ const ListQuery = z.object({
 const UpdateBody = z.object({ scheduled_at: z.iso.datetime({ offset: true }) })
 const IdParam = z.uuid()
 
-async function readJson<T extends z.ZodType>(c: Context, schema: T) {
+async function readJson<T extends z.ZodType>(
+  c: Context,
+  schema: T | ((raw: unknown) => Promise<T>),
+) {
   const text = await c.req.text()
   let raw: unknown
   try {
@@ -25,14 +29,20 @@ async function readJson<T extends z.ZodType>(c: Context, schema: T) {
   } catch {
     throw new ApiError(400, 'invalid_json', 'Request body must be valid JSON')
   }
-  return { text, body: parseWith(schema, raw) }
+  const s = typeof schema === 'function' ? await schema(raw) : schema
+  return { text, body: parseWith(s, raw) as z.infer<T> }
 }
 
 /**
  * `/v1/emails`: Resend-compatible sending. `POST /` sends one email, `POST /batch` up to 100,
  * `GET /:id` returns its status. An `Idempotency-Key` header makes POSTs safe to retry.
  */
-export function v1EmailRoutes(emails: EmailService, db: Db, maxMessageBytes: number) {
+export function v1EmailRoutes(
+  emails: EmailService,
+  db: Db,
+  maxMessageBytes: number,
+  templates: TemplateService,
+) {
   // Attachments arrive base64 encoded: allow for the 4/3 overhead plus the JSON around them.
   const maxBody = Math.ceil((maxMessageBytes * 4) / 3) + 64 * 1024
   const limit = bodyLimit({
@@ -45,7 +55,7 @@ export function v1EmailRoutes(emails: EmailService, db: Db, maxMessageBytes: num
 
   const idempotent = async <T extends z.ZodType>(
     c: Context<AppEnv>,
-    schema: T,
+    schema: T | ((raw: unknown) => Promise<T>),
     run: (body: z.infer<T>) => Promise<{ status: ContentfulStatusCode; body: unknown }>,
   ) => {
     const { text, body } = await readJson(c, schema)
@@ -60,15 +70,24 @@ export function v1EmailRoutes(emails: EmailService, db: Db, maxMessageBytes: num
     return c.json(result.body as object, result.status as ContentfulStatusCode)
   }
 
+  // Stored templates the request names are loaded before validation expands them.
+  const expanded =
+    <T extends z.ZodType>(c: Context<AppEnv>, schema: T, array = false) =>
+    async (raw: unknown) => {
+      const names = templateNames(raw)
+      const stored = names.length ? await templates.byRefs(c.get('app'), names) : undefined
+      return withTemplates(schema, c.get('app'), array, stored)
+    }
+
   return new Hono<AppEnv>()
     .post('/', limit, (c) =>
-      idempotent(c, withTemplates(sendEmailSchema, c.get('app')), async (input) => {
+      idempotent(c, expanded(c, sendEmailSchema), async (input) => {
         const message = await emails.send(c.get('app'), input)
         return { status: 200, body: { id: message.id } }
       }),
     )
     .post('/batch', limit, (c) =>
-      idempotent(c, withTemplates(batchEmailSchema, c.get('app'), true), async (inputs) => {
+      idempotent(c, expanded(c, batchEmailSchema, true), async (inputs) => {
         const sent = await emails.sendBatch(c.get('app'), inputs)
         return { status: 200, body: { data: sent.map((m) => ({ id: m.id })) } }
       }),

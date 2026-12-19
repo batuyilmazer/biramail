@@ -52,6 +52,7 @@ import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
+import { TemplateService } from './services/templates.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
 import { TrackingTokens } from './tracking/tracking.js'
@@ -164,6 +165,8 @@ export function createApp({
   const webhookRoutes = v1WebhookRoutes(webhookService)
   const addressRoutes = v1AddressRoutes(baseAddresses)
   const catchAllRoutes = v1CatchAllRoutes(new CatchAllService(db))
+  const templates = new TemplateService(db)
+  const templateRoutes = v1TemplateRoutes(templates)
   const setup = new SetupService({
     apps,
     domains,
@@ -257,6 +260,7 @@ export function createApp({
         ['/webhooks', webhookRoutes],
         ['/addresses', addressRoutes],
         ['/catch-all', catchAllRoutes],
+        ['/templates', templateRoutes],
       ],
     }),
   )
@@ -290,6 +294,7 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
   app.route('/admin/apps/:appId/v1/catch-all', catchAllRoutes)
+  app.route('/admin/apps/:appId/v1/templates', templateRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -336,9 +341,9 @@ export function createApp({
   app.route('/v1/accounts', accountRoutes)
   app.route('/v1/accounts', messageRoutes)
   app.route('/v1/accounts', accountSettingsRoutes)
-  app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
+  app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES, templates))
   app.route('/v1/invites', v1InviteRoutes(invites))
-  app.route('/v1/templates', v1TemplateRoutes())
+  app.route('/v1/templates', templateRoutes)
   app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
