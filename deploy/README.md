@@ -187,6 +187,29 @@ docker compose start app
 Off-site copies (Cloudflare R2) are not set up yet; until then the backups
 live on the same server.
 
+## Moving to the install layout
+
+The generic self-host bundle (`install/`, the `biramail` command) replaces this folder's
+compose file on the live server once. After the release that ships `install/` is deployed:
+
+1. `sh migrate-to-install-layout.sh --check` prints the new app config and changes nothing.
+2. `sh migrate-to-install-layout.sh` saves `.env` and `docker-compose.yml` into
+   `pre-install-layout-<time>/`, copies the compose files from the running image, writes a new
+   `.env` (`API_HOST`, `MAIL_HOST`, `TRAEFIK_*`, `TRAEFIK_DISCOVERY_RULE`, `PUBLISH_*`,
+   `VOLUME_PREFIX=biramail-`, absolute `COMPOSE_FILE`) and recreates the containers. `app.env`,
+   `db.env` and the volumes stay as they are. On a failed start it puts the old files back.
+   The containers restart once, so mail ports are down for a few seconds.
+3. Replace `/server/services/biramail/deploy.sh` with the new `remote-deploy.sh`. From then on a
+   deploy installs `/usr/local/bin/biramail` from the new image and runs
+   `biramail update --tag <sha>`, which takes the compose files from the image and rolls back
+   (image and compose files) when the new version is unhealthy. The workflow still sends this
+   folder's compose file; it is ignored.
+
+Rollback of the switch: copy the two files from `pre-install-layout-<time>/` back, put the old
+`deploy.sh` back and run `docker compose up -d --wait`. Keep `COMPOSE_FILE` absolute if you
+re-run `biramail setup` here, because `backup.sh` and `watchdog.sh` call compose with
+`--project-directory`.
+
 ## Manual operations
 
 ```sh

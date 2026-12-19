@@ -69,6 +69,9 @@ need_install() {
 
 compose() { (cd "$DIR" && docker compose "$@"); }
 
+# Compose files shipped in the image (src/cli/setup.ts TEMPLATE_FILES).
+TEMPLATES="docker-compose.yml compose.caddy.yml compose.traefik.yml compose.none.yml Caddyfile"
+
 tty_flag() { if [ -t 0 ] && [ -t 1 ]; then printf -- '-it'; else printf -- '-i'; fi; }
 
 # The CLI inside the image, with the install folder mounted.
@@ -139,7 +142,11 @@ cmd_update() {
     die "could not pull $wanted; nothing changed"
   fi
   compose pull --ignore-pull-failures 2>/dev/null || true
-  # Compose files of the new version (changed ones are kept as .bak).
+  # Compose files of the new version (changed ones are kept as .bak). The current ones are
+  # kept aside so a rollback runs the old image with the files it came with.
+  prev="$DIR/.update-prev"
+  rm -rf "$prev"; mkdir -p "$prev"
+  for f in $TEMPLATES; do [ -f "$DIR/$f" ] && cp -p "$DIR/$f" "$prev/$f"; done
   docker run --rm --user "$(id -u):$(id -g)" -v "$DIR:/install" "$(image_ref)" \
     node dist/cli/index.js templates --dir /install
   compose up -d --remove-orphans
@@ -147,6 +154,7 @@ cmd_update() {
     say "Updated to $(image_ref)."
   else
     say "The new version is not healthy; rolling back."
+    for f in $TEMPLATES; do [ -f "$prev/$f" ] && cp -p "$prev/$f" "$DIR/$f"; done
     if [ -n "$new_tag" ] && [ -n "$old_tag" ]; then
       set_env "$DIR/.env" BIRAMAIL_TAG "$old_tag"
     elif [ -n "$old_id" ]; then

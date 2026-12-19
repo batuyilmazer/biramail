@@ -9,10 +9,19 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: ${TRAEFIK_NETWORK:-proxy}
-      traefik.http.routers.biramail.rule: Host(`${API_HOST}`) || Host(`${MAIL_HOST}`) || Host(`autoconfig.${MAIL_DOMAIN}`) || Host(`autodiscover.${MAIL_DOMAIN}`) || Host(`mta-sts.${MAIL_DOMAIN}`)
+      traefik.http.routers.biramail.rule: Host(`${API_HOST}`) || Host(`${MAIL_HOST}`)
       traefik.http.routers.biramail.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
       traefik.http.routers.biramail.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.biramail.service: biramail
       traefik.http.services.biramail.loadbalancer.server.port: "3000"
+      # Mail client discovery and MTA-STS hosts on a router of their own: Traefik asks for one
+      # certificate per router, so a missing DNS record here cannot break the API's
+      # certificate. TRAEFIK_DISCOVERY_RULE in .env overrides the hosts; a never-matching
+      # rule such as PathPrefix(`/__off__`) turns them off.
+      traefik.http.routers.biramail-discovery.rule: ${TRAEFIK_DISCOVERY_RULE:-Host(`autoconfig.${MAIL_DOMAIN}`) || Host(`autodiscover.${MAIL_DOMAIN}`) || Host(`mta-sts.${MAIL_DOMAIN}`)}
+      traefik.http.routers.biramail-discovery.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.biramail-discovery.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.biramail-discovery.service: biramail
 
   # Copies only the mail host's certificate from acme.json (which holds every site's key)
   # to the volume the app reads.

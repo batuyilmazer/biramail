@@ -9,6 +9,11 @@
 # docker-compose.yml from the commit being deployed.
 #
 # On a failed start it puts the previous compose file and tag back.
+#
+# Install layout: when .env has COMPOSE_FILE (the folder was written by `biramail setup`, see
+# install/README.md), the compose file on stdin is ignored. The script installs the
+# `biramail` host command from the new image and runs `biramail update --tag <sha>`, which
+# takes the compose files from the image and rolls back on its own.
 set -eu
 
 DIR=/server/services/biramail
@@ -36,6 +41,30 @@ flock -n 9 || { echo "another deploy is running" >&2; exit 1; }
 IFS= read -r GHCR_TOKEN
 cat > docker-compose.yml.new
 [ -s docker-compose.yml.new ] || { echo "empty compose file" >&2; exit 1; }
+
+if grep -q '^COMPOSE_FILE=' .env; then
+  rm -f docker-compose.yml.new
+  IMAGE=$(sed -n 's/^BIRAMAIL_IMAGE=//p' .env | tail -n 1)
+  IMAGE=${IMAGE:-ghcr.io/batuyilmazer/birapizza-mail}
+  LOGIN_CFG=$(mktemp -d)
+  trap 'rm -rf "$LOGIN_CFG"' EXIT
+  printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG=$LOGIN_CFG docker login ghcr.io -u github-actions --password-stdin >/dev/null
+  echo "pulling $TAG"
+  DOCKER_CONFIG=$LOGIN_CFG docker pull -q "$IMAGE:$TAG" >/dev/null
+  # The host command of the version being deployed.
+  docker run --rm --entrypoint cat "$IMAGE:$TAG" /app/install/biramail > /usr/local/bin/biramail.new
+  [ -s /usr/local/bin/biramail.new ] || { echo "no biramail command in $IMAGE:$TAG" >&2; exit 1; }
+  chmod 755 /usr/local/bin/biramail.new
+  mv /usr/local/bin/biramail.new /usr/local/bin/biramail
+  echo "starting $TAG"
+  if DOCKER_CONFIG=$LOGIN_CFG /usr/local/bin/biramail --dir "$DIR" update --tag "$TAG"; then
+    echo "deployed $TAG"
+    docker image prune -f --filter "label=org.opencontainers.image.source=https://github.com/batuyilmazer/birapizza-mail" --filter "until=168h" >/dev/null || true
+    exit 0
+  fi
+  docker compose logs --tail 80 app >&2 || true
+  exit 1
+fi
 
 PREV_TAG=$(sed -n 's/^BIRAMAIL_TAG=//p' .env)
 [ -f docker-compose.yml ] && cp docker-compose.yml docker-compose.yml.prev
