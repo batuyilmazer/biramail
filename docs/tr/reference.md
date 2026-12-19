@@ -799,4 +799,4 @@ SDK (`sdk/`) ise [MIT](../../sdk/LICENSE) lisanslıdır; SDK'yı kullanan uygula
 
 AGPL'in 13. maddesi gereği, servisi değiştirip ağ üzerinden başkalarına sunuyorsanız
 kullanıcılarına değiştirilmiş sürümün kaynak koduna erişim imkânı vermeniz gerekir.
-Bu servisin kaynak kodu: <https://github.com/batuyilmazer/birapizza-mail>
+Bu servisin kaynak kodu: <https://github.com/batuyilmazer/biramail>
