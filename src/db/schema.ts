@@ -836,3 +836,40 @@ export const oauthGrants = pgTable(
 )
 
 export type OAuthGrant = typeof oauthGrants.$inferSelect
+
+/** One language version of a stored template: Markdown (put into the layout) or raw HTML. */
+export interface TemplateVariant {
+  subject: string
+  markdown?: string
+  html?: string
+  text?: string
+}
+
+/**
+ * Templates an app stores for itself (`/v1/templates`), used in the send API by name like the
+ * built-in ones. `{{variable}}` placeholders are filled in at send time.
+ */
+export const appTemplates = pgTable(
+  'app_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** Unique in the app; never one of the built-in names. */
+    name: text('name').notNull(),
+    description: text('description'),
+    /** Language used when the request names none or one the template does not have. */
+    defaultLanguage: text('default_language').notNull(),
+    /** Language code (`en`, `tr`) -> content. */
+    variants: jsonb('variants').$type<Record<string, TemplateVariant>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [unique('app_templates_app_name_key').on(t.appId, t.name)],
+)
+
+export type AppTemplate = typeof appTemplates.$inferSelect

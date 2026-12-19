@@ -71,7 +71,10 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/domains`, `/v1/domains/:id` | app anahtarı | Alan adları, durum ve DNS kayıtları |
 | POST | `/v1/domains/:id/verify` | app anahtarı | DNS'i kontrol et; TXT doğruysa alan adı açılır |
 | DELETE | `/v1/domains/:id` | app anahtarı | Alan adını kaldır (üzerinde hesap yoksa) |
-| GET | `/v1/templates` | app anahtarı | Hazır şablonlar ve değişkenleri |
+| GET | `/v1/templates` | app anahtarı | Hazır şablonlar (`type: builtin`) ve app'in kayıtlı şablonları (`type: custom`) |
+| POST | `/v1/templates` | app anahtarı | Şablon kaydet (Markdown veya HTML, `{{değişken}}`) |
+| GET/PATCH/DELETE | `/v1/templates/:name` | app anahtarı | Kayıtlı şablonu gör / değiştir / sil (ad veya id) |
+| POST | `/v1/templates/preview` | app anahtarı | Kaydedilmemiş içeriği dene |
 | POST | `/v1/templates/:name/preview` | app anahtarı | Şablonu dene `{ variables, language? }` → `{ subject, html, text }` |
 | POST | `/v1/magic-links` | app anahtarı | Kullanıcıya giriş linki yolla `{ email, redirect_url, from?, language?, expires_in_minutes?, metadata?, subject?, text?, html? }` |
 | POST | `/v1/magic-links/verify` | app anahtarı | Linkteki token'ı tek seferlik doğrula `{ token }` → `{ email, metadata }` |
@@ -182,12 +185,43 @@ kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak s
 | `magic_link` | `link`, `expires_in_minutes?` |
 | `invite` | `code`, `signup_url?`, `inviter?` |
 | `notice` | `title`, `message`, `action_url?`, `action_label?` |
+| `welcome` | `name?`, `action_url?`, `action_label?` |
+| `subscribe_confirm` | `link`, `list?`, `expires_in_minutes?` (bülten çift onayı; izlenmez) |
+| `newsletter` | `title`, `intro?`, `items[]: { title, text?, url? }`, `action_url?`, `action_label?` |
+| `login_alert` | `time`, `ip?`, `location?`, `device?`, `action_url?` |
+| `receipt` | `order_id`, `items[]: { name, quantity?, amount }`, `total`, `date?`, `action_url?` |
 
 Dil `tr` (varsayılan) veya `en`. Konu şablondan gelir, istekte `subject` verilirse o kullanılır. Başlıkta
 app'in adı görünür. Değişkenler HTML'de kaçışlanır, linkler yalnızca http(s) olabilir. Magic link
 maili `magic_link` şablonunu kullanır; `POST /v1/invites` içinde
 `send: { email, signup_url?, inviter?, language?, from? }` verilirse kod `invite` şablonuyla mail
 atılır (gönderilemezse davet kaydedilmez). Bu iki mail sır taşıdığı için Sent klasörüne kopyalanmaz.
+
+### Kayıtlı şablonlar (app'in kendi şablonları)
+
+App kendi şablonlarını saklayıp gönderirken hazır şablonlar gibi adıyla (veya id'siyle) kullanır:
+
+```json
+POST /v1/templates
+{
+  "name": "kargo-yolda",
+  "language": "tr",
+  "languages": {
+    "tr": { "subject": "Siparişin yolda, {{ad|dostum}}", "markdown": "Takip kodu: **{{kod}}**\n\n[Kargoyu izle]({{url}})" },
+    "en": { "subject": "Your order shipped, {{ad|friend}}", "markdown": "Tracking: **{{kod}}**\n\n[Track it]({{url}})" }
+  }
+}
+```
+
+- İçerik dil başına `markdown` (hazır yerleşime konur, mail istemcileri için satır içi stillerle) veya
+  ham `html`; `text` verilmezse içerikten üretilir. Tek dilli şablonda `subject` + `markdown`/`html`
+  doğrudan verilebilir, `language` altında saklanır (varsayılan DEFAULT_LANGUAGE).
+- `{{değişken}}` gönderimde doldurulur, HTML'de kaçışlanır; Markdown'a veya linke dönüşemez.
+  `{{değişken|yedek}}` değişken yoksa yedeği yazar. `{{app_name}}` her zaman var. Eksik zorunlu
+  değişken `400`/`422` döner.
+- Ad küçük harf, rakam, `-`, `_` (en fazla 64), app içinde tekil, hazır şablon adı olamaz. App başına
+  en fazla 200 şablon. Hazır şablonlar değiştirilemez (`422 builtin_template`).
+- Kayıtlı şablonlarda TTL ve izleme ayarı uygulanmaz; istekteki `ttl`/`tracking` geçerlidir.
 
 ### Magic link (uygulamaların kullanıcıları için)
 
@@ -488,7 +522,7 @@ HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları
 | --- | --- | --- |
 | `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
 | `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
-| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler |
+| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler |
 
 Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
 araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,

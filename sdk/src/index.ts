@@ -25,10 +25,56 @@ export interface Attachment {
   contentType?: string
 }
 
-export type TemplateName =
-  'verify_email' | 'verification_code' | 'password_reset' | 'magic_link' | 'invite' | 'notice'
+export type BuiltinTemplateName =
+  | 'verify_email'
+  | 'verification_code'
+  | 'password_reset'
+  | 'magic_link'
+  | 'invite'
+  | 'notice'
+  | 'welcome'
+  | 'subscribe_confirm'
+  | 'newsletter'
+  | 'login_alert'
+  | 'receipt'
 
-/** A built-in template instead of `html`/`text`; see `templates.list()` for the variables. */
+/** A built-in template name, or the name or id of one of the app's stored templates. */
+export type TemplateName = BuiltinTemplateName | (string & {})
+
+/** One language version of a stored template: `markdown` (in the ready layout) or `html`. */
+export interface TemplateContent {
+  subject: string
+  markdown?: string
+  html?: string
+  text?: string
+}
+
+export interface StoredTemplate {
+  id: string
+  name: string
+  type: 'custom'
+  description: string | null
+  default_language: 'tr' | 'en'
+  languages: ('tr' | 'en')[]
+  variables: { name: string; required: boolean }[]
+  content: Partial<Record<'tr' | 'en', TemplateContent>>
+  created_at: string
+  updated_at: string
+}
+
+export interface TemplateInput {
+  name: string
+  description?: string
+  /** Default language; the flat `subject`/`markdown`/`html`/`text` fields are stored under it. */
+  language?: 'tr' | 'en'
+  subject?: string
+  markdown?: string
+  html?: string
+  text?: string
+  languages?: Partial<Record<'tr' | 'en', TemplateContent>>
+}
+
+/** A template instead of `html`/`text`; see `templates.list()` for the variables. */
 export interface TemplateRef {
   name: TemplateName
   variables?: Record<string, unknown>
@@ -460,13 +506,45 @@ export class Biramail {
   readonly templates = {
     list: () =>
       this.request<{
-        templates: {
-          name: TemplateName
-          description: string
-          languages: ('tr' | 'en')[]
-          variables: { name: string; required: boolean }[]
-        }[]
+        templates: (
+          | {
+              name: BuiltinTemplateName
+              type: 'builtin'
+              description: string
+              languages: ('tr' | 'en')[]
+              variables: { name: string; required: boolean }[]
+            }
+          | StoredTemplate
+        )[]
       }>('GET', '/v1/templates'),
+    get: (name: string) =>
+      this.request<{ template: StoredTemplate }>(
+        'GET',
+        `/v1/templates/${encodeURIComponent(name)}`,
+      ),
+    /** Stores a template; `{{variable}}` and `{{variable|fallback}}` are filled in at send time. */
+    create: (t: TemplateInput) =>
+      this.request<{ template: StoredTemplate }>('POST', '/v1/templates', t),
+    update: (name: string, t: Partial<TemplateInput>) =>
+      this.request<{ template: StoredTemplate }>(
+        'PATCH',
+        `/v1/templates/${encodeURIComponent(name)}`,
+        t,
+      ),
+    remove: (name: string) =>
+      this.request<null>('DELETE', `/v1/templates/${encodeURIComponent(name)}`),
+    /** Renders unsaved content. */
+    previewDraft: (
+      t: Omit<TemplateInput, 'name' | 'description'> & {
+        variables?: Record<string, unknown>
+        preview_language?: 'tr' | 'en'
+      },
+    ) =>
+      this.request<{ subject: string; html: string; text: string }>(
+        'POST',
+        '/v1/templates/preview',
+        t,
+      ),
     preview: (name: TemplateName, variables: Record<string, unknown>, language?: 'tr' | 'en') =>
       this.request<{ subject: string; html: string; text: string }>(
         'POST',

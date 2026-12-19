@@ -287,8 +287,8 @@ function appTools() {
     }),
     send_email: define({
       description:
-        'Send an email (Resend compatible). Give html and/or text, or a built-in template ' +
-        '({ name, variables, language }); see list_templates.',
+        'Send an email (Resend compatible). Give html and/or text, or a template ' +
+        '({ name, variables, language }): built-in or stored by the app; see list_templates.',
       input: z.object({
         from: z.string().max(320),
         to: z.union([z.string(), z.array(z.string()).max(50)]),
@@ -322,10 +322,31 @@ function appTools() {
       run: (a, call) => call('GET', `/emails${qs(a)}`),
     }),
     list_templates: define({
-      description: 'Built-in templates and their variables.',
+      description: 'Built-in and stored templates of the app, with their variables.',
       input: z.object({}),
       readOnly: true,
       run: (_a, call) => call('GET', '/templates'),
+    }),
+    save_template: define({
+      description:
+        'Create a stored template, or replace the content of one with the same name. Content is ' +
+        'Markdown (put into the ready layout) or HTML, with {{variable}} or ' +
+        '{{variable|fallback}} placeholders.',
+      input: z.object({
+        name: z.string().max(64),
+        description: z.string().max(500).optional(),
+        language: z.enum(['tr', 'en']).optional(),
+        subject: z.string().max(500),
+        markdown: z.string().optional(),
+        html: z.string().optional(),
+        text: z.string().optional(),
+      }),
+      run: async (a, call) => {
+        const created = await call('POST', '/templates', a)
+        if (created.status !== 409) return created
+        const { name, ...rest } = a
+        return call('PATCH', `/templates/${encodeURIComponent(name)}`, rest)
+      },
     }),
     list_accounts: define({
       description: 'Mailbox accounts of the app.',

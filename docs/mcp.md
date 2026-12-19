@@ -11,7 +11,7 @@ service's own HTTP API with the caller's credentials.
 | --- | --- | --- |
 | `ADMIN_TOKEN` | operator | `setup_app`, `list_apps`, `update_app`, keys, domains, addresses, webhooks, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass` |
 | `bmg_...` guest key (made on the console's MCP page) | guest | the operator's app tools, limited to the guest's own apps and pass limits, `my_pass` |
-| `bm_...` app API key | one app | `send_email`, `get_email`, `list_templates`, accounts, messages, domains, webhooks, magic links, invite codes, addresses |
+| `bm_...` app API key | one app | `send_email`, `get_email`, `list_templates`, `save_template`, accounts, messages, domains, webhooks, magic links, invite codes, addresses |
 | `bmo_...` OAuth access token | what the user granted | same as the identity behind it |
 
 Destructive tools (delete, cancel) carry `destructiveHint`. The resource `biramail://guide` is

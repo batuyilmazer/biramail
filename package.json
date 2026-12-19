@@ -29,6 +29,7 @@
     "libmime": "^5.6.5",
     "mailauth": "^8.2.1",
     "mailparser": "^3.15.5",
+    "marked": "^18.4.2",
     "nodemailer": "^10.6.7",
     "postgres": "^4.3.0",
     "smtp-server": "^3.21.12",
