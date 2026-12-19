@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { webhookDeliveries } from '../src/db/schema.js'
 import { silentLogger } from '../src/lib/logger.js'
+import { setAllowPrivateTargets } from '../src/lib/safe-http.js'
 import { MessageStore } from '../src/services/messages.js'
 import { WEBHOOK_RETRY_SCHEDULE, WebhookDispatcher } from '../src/webhooks/dispatcher.js'
 import { recordReceived } from '../src/webhooks/events.js'
@@ -17,6 +18,8 @@ let replyStatus = 200
 const hits: { headers: IncomingHttpHeaders; body: string }[] = []
 
 beforeAll(async () => {
+  // The receiver below listens on 127.0.0.1, which only the operator opt-in allows.
+  setAllowPrivateTargets(true)
   t = await setupTestApp()
   server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -36,6 +39,7 @@ beforeEach(async () => {
   replyStatus = 200
 })
 afterAll(async () => {
+  setAllowPrivateTargets(false)
   await new Promise<void>((resolve) => server.close(() => resolve()))
   await t.close()
 })
@@ -248,5 +252,56 @@ describe('signature', () => {
         now,
       }),
     ).toBe(true)
+  })
+})
+
+describe('private address protection (SSRF)', () => {
+  beforeEach(() => setAllowPrivateTargets(false))
+  afterAll(() => setAllowPrivateTargets(true))
+
+  it('refuses internal webhook URLs on create and update', async () => {
+    const a = await t.appWithKey('shop')
+    const create = (url: string) =>
+      t.request('POST', '/v1/webhooks', { token: a.key, body: { url, events: ['email.sent'] } })
+    for (const url of [
+      endpoint,
+      'http://localhost:8080/h',
+      'http://rspamd:11333/checkv2',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://[::1]/h',
+      'http://[::ffff:127.0.0.1]/h',
+      'http://2130706433/h',
+      'http://10.0.0.5/h',
+      'http://100.100.1.1/h',
+      'http://printer.local/h',
+      'http://metadata.google.internal/h',
+    ]) {
+      expect((await create(url)).status, url).toBe(400)
+    }
+    const ok = await create('https://hooks.example.com/biramail')
+    expect(ok.status).toBe(201)
+    const { webhook } = await ok.json()
+    const patch = await t.request('PATCH', `/v1/webhooks/${webhook.id}`, {
+      token: a.key,
+      body: { url: 'http://127.0.0.1:5432/' },
+    })
+    expect(patch.status).toBe(400)
+  })
+
+  it('never posts to a private address, even for a stored URL', async () => {
+    setAllowPrivateTargets(true)
+    const { key } = await setup(['email.sent'])
+    setAllowPrivateTargets(false)
+    await t.request('POST', '/v1/emails', { token: key, body: email })
+    await new WebhookDispatcher({
+      db: t.db,
+      logger: silentLogger,
+      now: () => new Date(Date.now() + 1000),
+    }).tick()
+    expect(hits).toHaveLength(0)
+    const [d] = await t.db.select().from(webhookDeliveries)
+    expect(d?.status).toBe('failed')
+    expect(d?.attempts).toBe(1)
+    expect(d?.lastError).toMatch(/^blocked: /)
   })
 })

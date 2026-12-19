@@ -3,16 +3,38 @@ import type { Db } from '../db/client.js'
 import { type WebhookDelivery, webhookDeliveries, webhooks } from '../db/schema.js'
 import { PRODUCT } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
+import { BlockedTargetError, safeRequest } from '../lib/safe-http.js'
 import { webhookHeaders } from './signature.js'
 
 /** Seconds to wait before attempt n+1; after the last entry the delivery is marked failed. */
 export const WEBHOOK_RETRY_SCHEDULE = [5, 30, 120, 600, 1800, 3600, 7200, 14400, 28800]
 const LEASE_SECONDS = 120
 
+/** How a delivery is posted. The default refuses private and internal addresses. */
+export type WebhookFetch = (
+  url: string,
+  init: {
+    method: 'POST'
+    headers: Record<string, string>
+    body: string
+    redirect: 'manual'
+    signal: AbortSignal
+  },
+) => Promise<{ status: number; ok: boolean }>
+
+/** Posts with {@link safeRequest}: public addresses only, pinned to the checked IP. */
+export const safeWebhookFetch: WebhookFetch = (url, init) =>
+  safeRequest(url, {
+    method: init.method,
+    headers: init.headers,
+    body: init.body,
+    signal: init.signal,
+  })
+
 export interface WebhookDispatcherOptions {
   db: Db
   logger: Logger
-  fetch?: typeof fetch
+  fetch?: WebhookFetch
   timeoutMs?: number
   batchSize?: number
   concurrency?: number
@@ -25,11 +47,11 @@ export class WebhookDispatcher {
   private timer: NodeJS.Timeout | null = null
   private running: Promise<unknown> | null = null
   private stopped = false
-  private readonly o: Required<Omit<WebhookDispatcherOptions, 'fetch'>> & { fetch: typeof fetch }
+  private readonly o: Required<Omit<WebhookDispatcherOptions, 'fetch'>> & { fetch: WebhookFetch }
 
   constructor(opts: WebhookDispatcherOptions) {
     this.o = {
-      fetch: opts.fetch ?? fetch,
+      fetch: opts.fetch ?? safeWebhookFetch,
       timeoutMs: 10_000,
       batchSize: 50,
       concurrency: 8,
@@ -118,10 +140,13 @@ export class WebhookDispatcher {
         signal: AbortSignal.timeout(this.o.timeoutMs),
       })
       status = res.status
-      await res.body?.cancel()
       if (res.ok) return await this.finish(d, 'succeeded', status, null)
       error = `HTTP ${status}`
     } catch (err) {
+      if (err instanceof BlockedTargetError) {
+        // Not a public address: retrying cannot help, and the reason is all the app learns.
+        return await this.finish(d, 'failed', null, `blocked: ${err.message}`)
+      }
       error = String(err).slice(0, 500)
     }
     const attempts = d.attempts + 1

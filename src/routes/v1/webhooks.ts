@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { requireFeature } from '../../lib/features.js'
+import { publicUrlSchema } from '../../lib/safe-http.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import {
   serializeDelivery,
@@ -10,7 +11,7 @@ import {
 import type { AppEnv } from '../../types.js'
 import { WEBHOOK_EVENTS } from '../../webhooks/events.js'
 
-const url = z.url({ protocol: /^https?$/ }).max(2000)
+const url = publicUrlSchema
 const events = z.array(z.enum(WEBHOOK_EVENTS)).min(1)
 const CreateBody = z.object({ url, events })
 const UpdateBody = z
