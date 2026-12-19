@@ -398,6 +398,10 @@ dolduysa, mail yine hesaba konur). `"forwarding": null` kapatır. Hesap başına
 - Zarf göndericisi SRS ile yeniden yazılır (`SRS0=hash=tt=domain=local@<uygulama alan adı>`), böylece
   sonraki sunucuda SPF geçer. Anahtar `SRS_SECRET` (yoksa `ADMIN_TOKEN`'dan türetilir), adresler 21
   gün geçerlidir. Geçerli SRS adresine gelen geri dönüşler kabul edilip atılır, sahte olanlar `550`.
+- Gelen kimlik doğrulama açıksa (`SMTP_INBOUND_AUTH`) yönlendirilen kopyaya bir ARC seti eklenir
+  (RFC 8617; `ARC-Seal`, `ARC-Message-Signature`, `ARC-Authentication-Results`), alan adının DKIM
+  anahtarıyla imzalanır. Gmail ve Outlook böylece bizim SPF/DKIM/DMARC sonuçlarımıza güvenebilir.
+  `ARC_SEAL=false` kapatır; mühür atılamazsa kopya yine gider (uyarı loglanır).
 - Junk'a düşen mail, boş göndericili mail (bounce) ve bu hesaptan zaten geçmiş mail (`Delivered-To`
   döngüsü) ya da 25'ten fazla `Received` başlığı olan mail yönlendirilmez.
 

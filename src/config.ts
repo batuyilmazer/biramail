@@ -136,6 +136,11 @@ const ConfigSchema = z.object({
     .transform((v) => v === 'true'),
   /** Delete stored log events after this many days (0 keeps them). */
   LOG_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(30),
+  /** Add an ARC set (RFC 8617) to forwarded mail, signed with the domain's DKIM key. */
+  ARC_SEAL: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
   /** Daily housekeeping: change-log pruning, old JMAP uploads, unreferenced blobs. */
   MAINTENANCE: z
     .enum(['true', 'false'])

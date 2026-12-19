@@ -201,3 +201,50 @@ describe('forwarding on receipt', () => {
     await expect(send({ from: '', to: [forged] })).rejects.toMatchObject({ responseCode: 550 })
   })
 })
+
+describe('ARC sealing of forwarded mail', () => {
+  it('adds an ARC set that verifies with the domain key', async () => {
+    const { authenticate } = await import('mailauth')
+    const { arcSealer } = await import('../src/forwarding/arc.js')
+    const { dkimKeys } = await import('../src/db/schema.js')
+    const ali = await account()
+    const queue = new OutboundQueue(t.db, t.blobs)
+    const forwarder = new Forwarder(queue, srs, silentLogger, arcSealer(t.db))
+    const raw = Buffer.from(
+      'From: ayse@example.com\r\nTo: ali@shop.mail.example.test\r\nSubject: Selam\r\nMessage-ID: <a1@example.com>\r\nDate: Sat, 19 Dec 2026 10:00:00 +0000\r\n\r\nMerhaba!\r\n',
+    )
+    const app = await t.db.query.apps.findFirst({ where: (a, { eq }) => eq(a.id, ali.app.id) })
+    const acc = await t.db.query.mailAccounts.findFirst({
+      where: (a, { eq }) => eq(a.id, ali.account.id),
+    })
+    if (!app || !acc) throw new Error('setup failed')
+    const out = await forwarder.forward({
+      app,
+      account: { ...acc, forwardTo: ['x@gmail.test'] },
+      sender: 'ayse@example.com',
+      raw,
+      previous: raw,
+      junk: false,
+      arc: { authResults: 'mx.example.test; spf=pass smtp.mailfrom=example.com', cv: 'none' },
+    })
+    expect(out.forwarded).toBe(true)
+    const [msg] = await t.db.select().from(outboundMessages)
+    const sent = (await t.blobs.get(msg?.blobId ?? '')) as Buffer
+    const head = sent.toString().split('\r\n\r\n')[0] ?? ''
+    expect(head).toMatch(/^DKIM-Signature:[\s\S]*\r\nARC-Seal: i=1; [\s\S]*cv=none/)
+    expect(head).toContain('ARC-Authentication-Results: i=1; mx.example.test; spf=pass')
+
+    const [key] = await t.db.select().from(dkimKeys)
+    const txt = `v=DKIM1; k=rsa; p=${(key?.publicKey ?? '').replace(/-----[^-]+-----|\s/g, '')}`
+    const result = await authenticate(sent, {
+      ip: '203.0.113.1',
+      sender: 'x@shop.mail.example.test',
+      mta: 'mx.gmail.test',
+      resolver: async (name: string, type: string) => {
+        if (type === 'TXT' && name === `${key?.selector}._domainkey.${key?.domain}`) return [[txt]]
+        throw Object.assign(new Error('nx'), { code: 'ENOTFOUND' })
+      },
+    })
+    expect(result.arc ? result.arc.status.result : null).toBe('pass')
+  })
+})

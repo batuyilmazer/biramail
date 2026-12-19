@@ -6,6 +6,7 @@ import { type AppDeps, createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
+import { arcSealer } from './forwarding/arc.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
 import { setLanguage } from './i18n/index.js'
@@ -142,7 +143,12 @@ const srs = new Srs(
   config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
 )
 const inboundQueue = new OutboundQueue(db, blobs, outboundScan)
-const forwarder = new Forwarder(inboundQueue, srs, logger)
+const forwarder = new Forwarder(
+  inboundQueue,
+  srs,
+  logger,
+  config.ARC_SEAL ? arcSealer(db) : undefined,
+)
 // One key/certificate pair for every mail listener, re-read hourly so a renewed
 // certificate is served without a restart.
 if (config.SMTP_TLS_KEY_FILE && config.SMTP_TLS_CERT_FILE) {
