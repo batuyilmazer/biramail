@@ -12,8 +12,8 @@ Thanks for helping. Bug reports, fixes, docs and new features are all welcome.
 You need Node 22 and PostgreSQL 16.
 
 ```sh
-git clone https://github.com/batuyilmazer/birapizza-mail.git
-cd birapizza-mail
+git clone https://github.com/batuyilmazer/biramail.git
+cd biramail
 npm ci
 cp .env.example .env     # set DATABASE_URL, ADMIN_TOKEN and MAIL_BASE_DOMAIN
 npm run dev              # applies migrations on startup

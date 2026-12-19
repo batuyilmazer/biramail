@@ -10,7 +10,7 @@ name: biramail
 
 services:
   app:
-    image: ghcr.io/batuyilmazer/birapizza-mail:${BIRAMAIL_TAG:?BIRAMAIL_TAG is not set}
+    image: ghcr.io/batuyilmazer/biramail:${BIRAMAIL_TAG:?BIRAMAIL_TAG is not set}
     restart: unless-stopped
     env_file: app.env
     environment:

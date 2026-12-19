@@ -11,7 +11,7 @@ direct delivery, storage, protocols) and does not wrap another mail server.
 One command installs it on a Linux server:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/batuyilmazer/birapizza-mail/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.sh | sudo sh
 ```
 
 ## Features
@@ -44,7 +44,7 @@ reverse DNS for the server's IP. The installer checks these, installs Docker if 
 asks for your domain:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/batuyilmazer/birapizza-mail/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.sh | sudo sh
 biramail dns        # the DNS records to add (or --cloudflare-token to create them)
 biramail up
 biramail doctor     # checks DNS, ports, TLS and blocklists, and says how to fix problems

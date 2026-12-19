@@ -31,7 +31,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/batuyilmazer/birapizza-mail.git",
+    "url": "git+https://github.com/batuyilmazer/biramail.git",
     "directory": "sdk"
   },
   "license": "MIT",
