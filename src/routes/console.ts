@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { z } from 'zod'
 import { loginHtml, PANEL_CSS, PANEL_JS, panelHtml } from '../admin/assets.js'
+import { PREVIEW_CSP, PREVIEW_HTML, PREVIEW_JS } from '../admin/audience-ui.js'
 import {
   ADMIN_COOKIE,
   type AdminSessions,
@@ -31,7 +32,7 @@ function isHttps(c: Context): boolean {
 
 export const SECURITY_HEADERS = {
   'content-security-policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
@@ -114,88 +115,99 @@ export function consoleRoutes(deps: {
     return pass && passUsable(pass) ? 'guest' : null
   }
 
-  return new Hono()
-    .get('/', async (c) => {
-      if (!(await role(c))) return c.redirect('/console/login')
-      return page(c, panelHtml(), html)
-    })
-    .get('/app.js', (c) => page(c, PANEL_JS, 'text/javascript; charset=utf-8'))
-    .get('/app.css', (c) => page(c, PANEL_CSS, 'text/css; charset=utf-8'))
-    .get('/whoami', async (c) => {
-      const r = await role(c)
-      return r ? c.json({ role: r }) : c.json({ error: { code: 'unauthorized' } }, 401)
-    })
-    .get('/login', (c) => loginPage(c, {}, 200, safeNext(c.req.query('next'))))
-    .post('/login/admin', async (c) => {
-      const lock = locked(c)
-      if (lock) return lock
-      const form = await c.req.parseBody()
-      const next = safeNext(form.next)
-      const token = typeof form.token === 'string' ? form.token.trim() : ''
-      if (!token || !safeEqual(token, adminToken)) {
-        fail(c)
-        logger.warn('admin login failed', { remote_ip: clientIp(c) })
-        return loginPage(c, { error: t('Wrong token.') }, 401, next)
-      }
-      failures.delete(clientIp(c))
-      // Path `/`: the page lives under /console, its API under /admin.
-      setCookie(c, ADMIN_COOKIE, adminSessions.issue(), cookieOpts(c, '/'))
-      logger.info('admin login', { remote_ip: clientIp(c) })
-      return c.redirect(next ?? '/console')
-    })
-    .post('/login/pass', async (c) => {
-      const lock = locked(c)
-      if (lock) return lock
-      const form = await c.req.parseBody()
-      const next = safeNext(form.next)
-      const code = typeof form.code === 'string' ? form.code : ''
-      const email = Email.safeParse(typeof form.email === 'string' ? form.email.trim() : '')
-      if (!code || !email.success) {
-        return loginPage(c, { error: 'Kod ve e-posta gerekli.' }, 401, next)
-      }
-      try {
-        const pass = await passes.bindCode(code, email.data)
-        logger.info('guest pass bound', { pass_id: pass.id, remote_ip: clientIp(c) })
-        return startGuest(c, pass.id, next)
-      } catch (err) {
-        if (!(err instanceof ApiError)) throw err
-        if (err.code === 'invalid_pass') fail(c)
-        const error =
-          err.code === 'invalid_pass'
-            ? t('Invalid invite code.')
-            : err.code === 'pass_bound'
-              ? t('This invite code was already used. Ask for a sign-in link by email.')
-              : t('Another invite is bound to this email.')
-        return loginPage(c, { error }, 401, next)
-      }
-    })
-    .post('/login/email', async (c) => {
-      const form = await c.req.parseBody()
-      const email = Email.safeParse(typeof form.email === 'string' ? form.email.trim() : '')
-      if (!email.success) return loginPage(c, { error: t('Enter a valid email address.') }, 401)
-      const pass = await passes.findByEmail(email.data)
-      if (pass) {
-        await loginLinks.send(email.data).catch((err) => {
-          logger.warn('guest login link not sent', { pass_id: pass.id, error: String(err) })
-        })
-      }
-      // Same answer either way: the page does not tell which emails have a pass.
-      return loginPage(c, {
-        info: t('If an invite is bound to this email, a sign-in link was sent.'),
+  return (
+    new Hono()
+      .get('/', async (c) => {
+        if (!(await role(c))) return c.redirect('/console/login')
+        return page(c, panelHtml(), html)
       })
-    })
-    .get('/login/verify', async (c) => {
-      const token = c.req.query('token') ?? ''
-      const email = token ? await loginLinks.verify(token).catch(() => null) : null
-      const pass = email ? await passes.findByEmail(email) : null
-      if (!pass) return loginPage(c, { error: t('The link is invalid or expired.') }, 401)
-      await passes.touchLogin(pass.id)
-      logger.info('guest login', { pass_id: pass.id, remote_ip: clientIp(c) })
-      return startGuest(c, pass.id)
-    })
-    .post('/logout', (c) => {
-      deleteCookie(c, ADMIN_COOKIE, { path: '/' })
-      deleteCookie(c, GUEST_COOKIE, { path: '/console' })
-      return c.redirect('/console/login')
-    })
+      .get('/app.js', (c) => page(c, PANEL_JS, 'text/javascript; charset=utf-8'))
+      .get('/app.css', (c) => page(c, PANEL_CSS, 'text/css; charset=utf-8'))
+      // Mail previews: a static frame the panel loads sandboxed and posts rendered HTML into.
+      .get('/preview', (c) =>
+        c.body(PREVIEW_HTML, 200, {
+          ...SECURITY_HEADERS,
+          'content-security-policy': PREVIEW_CSP,
+          'content-type': 'text/html; charset=utf-8',
+        }),
+      )
+      .get('/preview.js', (c) => page(c, PREVIEW_JS, 'text/javascript; charset=utf-8'))
+      .get('/whoami', async (c) => {
+        const r = await role(c)
+        return r ? c.json({ role: r }) : c.json({ error: { code: 'unauthorized' } }, 401)
+      })
+      .get('/login', (c) => loginPage(c, {}, 200, safeNext(c.req.query('next'))))
+      .post('/login/admin', async (c) => {
+        const lock = locked(c)
+        if (lock) return lock
+        const form = await c.req.parseBody()
+        const next = safeNext(form.next)
+        const token = typeof form.token === 'string' ? form.token.trim() : ''
+        if (!token || !safeEqual(token, adminToken)) {
+          fail(c)
+          logger.warn('admin login failed', { remote_ip: clientIp(c) })
+          return loginPage(c, { error: t('Wrong token.') }, 401, next)
+        }
+        failures.delete(clientIp(c))
+        // Path `/`: the page lives under /console, its API under /admin.
+        setCookie(c, ADMIN_COOKIE, adminSessions.issue(), cookieOpts(c, '/'))
+        logger.info('admin login', { remote_ip: clientIp(c) })
+        return c.redirect(next ?? '/console')
+      })
+      .post('/login/pass', async (c) => {
+        const lock = locked(c)
+        if (lock) return lock
+        const form = await c.req.parseBody()
+        const next = safeNext(form.next)
+        const code = typeof form.code === 'string' ? form.code : ''
+        const email = Email.safeParse(typeof form.email === 'string' ? form.email.trim() : '')
+        if (!code || !email.success) {
+          return loginPage(c, { error: 'Kod ve e-posta gerekli.' }, 401, next)
+        }
+        try {
+          const pass = await passes.bindCode(code, email.data)
+          logger.info('guest pass bound', { pass_id: pass.id, remote_ip: clientIp(c) })
+          return startGuest(c, pass.id, next)
+        } catch (err) {
+          if (!(err instanceof ApiError)) throw err
+          if (err.code === 'invalid_pass') fail(c)
+          const error =
+            err.code === 'invalid_pass'
+              ? t('Invalid invite code.')
+              : err.code === 'pass_bound'
+                ? t('This invite code was already used. Ask for a sign-in link by email.')
+                : t('Another invite is bound to this email.')
+          return loginPage(c, { error }, 401, next)
+        }
+      })
+      .post('/login/email', async (c) => {
+        const form = await c.req.parseBody()
+        const email = Email.safeParse(typeof form.email === 'string' ? form.email.trim() : '')
+        if (!email.success) return loginPage(c, { error: t('Enter a valid email address.') }, 401)
+        const pass = await passes.findByEmail(email.data)
+        if (pass) {
+          await loginLinks.send(email.data).catch((err) => {
+            logger.warn('guest login link not sent', { pass_id: pass.id, error: String(err) })
+          })
+        }
+        // Same answer either way: the page does not tell which emails have a pass.
+        return loginPage(c, {
+          info: t('If an invite is bound to this email, a sign-in link was sent.'),
+        })
+      })
+      .get('/login/verify', async (c) => {
+        const token = c.req.query('token') ?? ''
+        const email = token ? await loginLinks.verify(token).catch(() => null) : null
+        const pass = email ? await passes.findByEmail(email) : null
+        if (!pass) return loginPage(c, { error: t('The link is invalid or expired.') }, 401)
+        await passes.touchLogin(pass.id)
+        logger.info('guest login', { pass_id: pass.id, remote_ip: clientIp(c) })
+        return startGuest(c, pass.id)
+      })
+      .post('/logout', (c) => {
+        deleteCookie(c, ADMIN_COOKIE, { path: '/' })
+        deleteCookie(c, GUEST_COOKIE, { path: '/console' })
+        return c.redirect('/console/login')
+      })
+  )
 }
