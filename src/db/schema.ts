@@ -873,3 +873,42 @@ export const appTemplates = pgTable(
 )
 
 export type AppTemplate = typeof appTemplates.$inferSelect
+
+/**
+ * People an app sends broadcasts to (`/v1/contacts`). `status` is `subscribed`,
+ * `unsubscribed` (left all broadcasts), `bounced` or `complained`; the last two (and
+ * `unsubscribed` for one-click unsubscribes) follow the app's suppression list through a
+ * trigger on `suppressions`.
+ */
+export const contacts = pgTable(
+  'contacts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** Lowercase. */
+    email: text('email').notNull(),
+    firstName: text('first_name'),
+    lastName: text('last_name'),
+    /** Preferred language of broadcasts and templates (`en`, `tr`); null = the app's default. */
+    language: text('language'),
+    /** Free-form values for personalization and segment filters. */
+    properties: jsonb('properties').$type<Record<string, unknown>>().notNull().default({}),
+    status: text('status').notNull().default('subscribed'),
+    /** api | import | form | panel */
+    source: text('source').notNull().default('api'),
+    unsubscribedAt: timestamp('unsubscribed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [
+    unique('contacts_app_email_key').on(t.appId, t.email),
+    index('contacts_app_created_idx').on(t.appId, t.createdAt),
+  ],
+)
+
+export type Contact = typeof contacts.$inferSelect

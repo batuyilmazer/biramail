@@ -575,6 +575,35 @@ edilir ya da süresi dolarsa (10 dakikada bir kontrol) uygulamaları askıya al�
 gönderim durur, veri kalır) ve misafir oturumu biter. Davet yeniden açılınca yalnız davet yüzünden
 askıya alınan uygulamalar açılır.
 
+## Kişiler, konular ve bültenler (`audiences`)
+
+`audiences` özelliği: admin'in uygulamalarında açık, misafir davetiyle açılan uygulamalarda kapalı
+(davette izin verilirse açılabilir).
+
+### Kişiler
+
+| Metot | Yol | Açıklama |
+|---|---|---|
+| GET | `/v1/contacts` | Liste (`limit`, `cursor`, `status`, `search`), en yeni önce |
+| POST | `/v1/contacts` | Kişi ekle `{ email, first_name?, last_name?, language?, properties?, unsubscribed? }` |
+| GET/PATCH/DELETE | `/v1/contacts/:id_veya_email` | Gör / değiştir / sil |
+| POST | `/v1/contacts/import` | JSON `{ contacts: [...] }` veya CSV (`Content-Type: text/csv`), en fazla 10.000 satır |
+| GET | `/v1/contacts/export?format=csv\|json` | Tüm kişiler |
+
+- Adres küçük harfe çevrilir, app içinde tekildir. `properties` en fazla 50 değer (metin, sayı,
+  doğru/yanlış); adları harf, rakam ve `_` olur, şablonlarda `{{plan}}` gibi kullanılır. PATCH'te
+  birleştirilir, `null` değer siler. App başına en fazla 100.000 kişi.
+- Durum: `subscribed`, `unsubscribed` (tüm bültenlerden çıktı), `bounced`, `complained`. App'in
+  suppression listesine düşen adres (hard/soft bounce, şikayet, tek tık çıkış) otomatik işaretlenir;
+  listede olan adres eklenince de. `unsubscribed: false` yalnız çıkmış kişiyi geri alır; bounce ya
+  da şikayet olmuş kişi `422 contact_suppressed` döner.
+- CSV: başlık satırı şart, `email` sütunu zorunlu; `first_name`, `last_name`, `language`,
+  `unsubscribed` (`true`/`1`/`yes`/`evet`) bilinen sütunlar, gerisi özellik olur. Ayraç `,` ya da
+  `;` (Excel). Var olan adres `on_conflict=update` (varsayılan, özellikler birleşir) ile
+  güncellenir, `skip` ile atlanır. İçe aktarma kimseyi yeniden abone yapmaz. Hatalı satırlar
+  `errors` içinde satır numarasıyla döner, gerisi eklenir.
+- Dışa aktarılan CSV'de formül gibi başlayan değerlerin başına `'` eklenir.
+
 ## Mail özellikleri (Aralık 2026)
 
 ### İstemci kurulumu ve MTA-STS
