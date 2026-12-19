@@ -46,7 +46,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | PATCH | `/v1/accounts/:id` | app anahtarı | `{ display_name?, password? }` |
 | DELETE | `/v1/accounts/:id` | app anahtarı | Hesabı sil (klasörleri ve mailleriyle) |
 | GET | `/v1/accounts/:id/mailboxes` | app anahtarı | Klasörler, toplam ve okunmamış sayılarıyla |
-| GET | `/v1/accounts/:id/messages?mailbox=&limit=&cursor=` | app anahtarı | Mailler, yeniden eskiye. `mailbox` id veya rol (`inbox`, `sent`, ...) |
+| GET | `/v1/accounts/:id/messages?mailbox=&q=&limit=&cursor=` | app anahtarı | Mailler, yeniden eskiye. `mailbox` id veya rol (`inbox`, `sent`, ...); `q` konu, adres ve gövdede arar (tam metin, kelime başı eşleşir) |
 | POST | `/v1/accounts/:id/messages?mailbox=&keywords=` | app anahtarı | Ham maili (`message/rfc822`) içe aktar |
 | GET | `/v1/accounts/:id/messages/:mid` | app anahtarı | Mail, metin/HTML gövde ve ek listesiyle |
 | GET | `/v1/accounts/:id/messages/:mid/raw` | app anahtarı | Ham mail (`message/rfc822`) |
@@ -743,6 +743,15 @@ adlarının raporları için ana alan bir kez `*._report._dmarc.<ana alan> TXT "
 (`biramail dns` listeler). Panelin **Raporlar** sekmesi alan adı başına geçme oranını, gönderen
 kaynakları (kaynak IP, DKIM/SPF sonucu, mesaj sayısı; başarısızlar önce) ve gelen raporları; ayrıca
 TLS raporlarını (başarılı/başarısız oturum, hata türleri) gösterir.
+
+### Tam metin arama
+
+Her mailin gövde metni (metin yoksa HTML'den çıkarılan metin, ilk 100.000 karakter) ve ek adları
+`message_search` tablosunda tutulur (PostgreSQL `to_tsvector('simple', ...)` GIN dizini; dil
+bağımsız, kök bulma yok). JMAP `Email/query` `body` ve `text` filtreleri, REST `?q=` ve panelin
+hesap sayfasındaki arama kutusu bunu kullanır; her kelime kelime başı olarak eşleşmelidir
+(`fatu` → `fatura`). Bu özellikten önce saklanan mailler açılışta arka planda dizinlenir; o sırada
+henüz dizinlenmemiş mailler önizlemeden aranır. IMAP `SEARCH BODY/TEXT` gövdeyi doğrudan tarar.
 
 ### POP3
 

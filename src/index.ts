@@ -37,6 +37,7 @@ import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
 import { QuotaService } from './services/quota.js'
 import { ReportService } from './services/reports.js'
+import { SearchBackfill } from './services/search.js'
 import { VacationService } from './services/vacation.js'
 import { WarmupService } from './services/warmup.js'
 import { createInboundSmtp } from './smtp/inbound.js'
@@ -342,6 +343,9 @@ const maintenance = config.MAINTENANCE
     })
   : null
 maintenance?.start()
+// Messages stored before full-text search existed get their search text in the background.
+const searchBackfill = new SearchBackfill(db, blobs, logger)
+searchBackfill.start()
 const passTimer = setInterval(sweepPasses, 10 * 60_000)
 passTimer.unref()
 
@@ -349,6 +353,7 @@ const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   clearInterval(passTimer)
   maintenance?.stop()
+  searchBackfill.stop()
   tlsFiles?.stop()
   smtp?.close(() => {})
   for (const s of submissionServers) s.close(() => {})

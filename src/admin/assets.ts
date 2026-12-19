@@ -851,7 +851,7 @@ async function pageAccount(appId, accId, params) {
   const more = h('button', { class: 'secondary more', hidden: true }, t('More'))
   let cursor = null
   const load = async () => {
-    const r = await appApi(appId, 'GET', '/accounts/' + accId + '/messages' + qs({ mailbox: box, limit: 50, cursor }))
+    const r = await appApi(appId, 'GET', '/accounts/' + accId + '/messages' + qs({ mailbox: box, q: params.get('q') || '', limit: 50, cursor }))
     for (const m of r.messages) {
       const unread = !(m.keywords || []).includes('$seen')
       body.append(h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + appId + '/accounts/' + accId + '/messages/' + m.id } },
@@ -896,6 +896,11 @@ async function pageAccount(appId, accId, params) {
       const label = m.name + ' (' + m.total + (m.unread ? ', ' + m.unread + t(' unread') : '') + ')'
       return m.id === box ? h('strong', {}, label) : h('a', { href: '#/apps/' + appId + '/accounts/' + accId + '?mailbox=' + m.id }, label)
     })),
+    h('form', { class: 'filters', onsubmit: (e) => {
+      e.preventDefault()
+      const v = e.target.elements.q.value.trim()
+      location.hash = '#/apps/' + appId + '/accounts/' + accId + qs({ mailbox: box, q: v })
+    } }, h('label', {}, t('Search'), h('input', { name: 'q', value: params.get('q') || '', placeholder: t('subject, address or text') })), h('button', {}, t('Filter'))),
     h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('From'), t('Subject'), t('Size')].map((x) => h('th', {}, x)))), body),
     more,
     h('p', {}, h('a', { href: '#/logs?account_id=' + accId }, t('Logs of this account'))),

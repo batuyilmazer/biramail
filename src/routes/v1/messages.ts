@@ -18,6 +18,8 @@ const keywordSchema = z
 const IdParam = z.uuid()
 const ListQuery = z.object({
   mailbox: z.string().max(64).optional(),
+  /** Search: subject, addresses and body (full text, word prefixes). */
+  q: z.string().trim().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(200).optional(),
 })
@@ -94,6 +96,7 @@ export function v1MessageRoutes(
         : undefined
       const rows = await store.list(account.id, {
         mailboxId,
+        q: q.q,
         limit: q.limit + 1,
         cursor: q.cursor ? decodeCursor(q.cursor) : undefined,
       })

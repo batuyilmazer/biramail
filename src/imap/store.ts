@@ -8,6 +8,7 @@ import {
   type Message,
   mailboxes,
   messageMailboxes,
+  messageSearch,
   messages,
 } from '../db/schema.js'
 import { type MessageStore, normalizeKeywords } from '../services/messages.js'
@@ -380,6 +381,10 @@ export class ImapStore {
             .values({ ...rest, id: randomUUID() })
             .returning({ id: messages.id })
           if (!dup) continue
+          // The copy finds the same text as the original.
+          await tx.execute(
+            sql`insert into ${messageSearch} (message_id, body) select ${dup.id}, body from ${messageSearch} where message_id = ${id} on conflict do nothing`,
+          )
           messageId = dup.id
         }
         const [row] = await tx

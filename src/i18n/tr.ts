@@ -286,6 +286,7 @@ export const TR: Record<string, string> = {
   'Saved. App values above the cap were lowered to it.':
     'Kaydedildi. Tavanın üstündeki uygulama değerleri tavana çekildi.',
   Search: 'Ara',
+  'subject, address or text': 'konu, adres ya da metin',
   'search address': 'adres ara',
   'Send link': 'Bağlantı gönder',
   'Sending is always on.': 'Gönderim her uygulamada açıktır.',

@@ -357,6 +357,21 @@ export const imapExpungedFloors = pgTable('imap_expunged_floors', {
   modseq: bigint('modseq', { mode: 'number' }).notNull(),
 })
 
+/**
+ * Searchable text of a message (body text, HTML as text, attachment names), kept apart from
+ * `messages` so listings do not load it. Full-text index: `to_tsvector('simple', body)`.
+ */
+export const messageSearch = pgTable(
+  'message_search',
+  {
+    messageId: uuid('message_id')
+      .primaryKey()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+  },
+  (t) => [index('message_search_tsv').using('gin', sql`to_tsvector('simple', ${t.body})`)],
+)
+
 export type Mailbox = typeof mailboxes.$inferSelect
 export type Message = typeof messages.$inferSelect
 

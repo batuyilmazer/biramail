@@ -713,6 +713,12 @@ paths:
             schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
           }
         - { name: cursor, in: query, schema: { type: string } }
+        - {
+            name: q,
+            in: query,
+            description: "Search subject, addresses and body text (full text; every word must match as a word prefix).",
+            schema: { type: string, maxLength: 200 },
+          }
       responses:
         "200":
           description: A page of messages.
