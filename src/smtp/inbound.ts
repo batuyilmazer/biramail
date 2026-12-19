@@ -303,6 +303,11 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (opts.spam) raw = dropHeaderFields(raw, isSpamHeader)
           const auth = await authenticateMessage(raw, session)
           const verdict = auth?.verdict ?? { action: 'accept' as const }
+          // Sealed into an ARC set when the message is forwarded.
+          const arc =
+            auth?.result.arc && auth.result.arc.authResults
+              ? { authResults: auth.result.arc.authResults, cv: auth.result.arc.status.result }
+              : undefined
           if (auth) {
             opts.logger.info('smtp auth', {
               session: session.id,
@@ -388,6 +393,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
                   previous: raw,
                   junk: false,
                   targets: rules.forwardTo,
+                  arc,
                 })
               }
             }
@@ -410,6 +416,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
                     raw: withTrace.subarray(withTrace.indexOf('\r\n') + 2),
                     previous: raw,
                     junk: junk || ruleJunk,
+                    arc,
                   })
                 : null
             if (fwd?.forwarded && !found.account.forwardKeepCopy) {
