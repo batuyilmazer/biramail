@@ -204,8 +204,23 @@ function stat(k, v) { return h('div', { class: 'card stat' }, h('div', { class: 
 
 // ---------------------------------------------------------------- pages
 
+function blocklistCard(b) {
+  if (!b || !b.enabled) return h('p', { class: 'muted' }, t('Blocklist monitoring is off (set OUTBOUND_IPS).'))
+  const st = b.status
+  if (!st) return h('p', { class: 'muted' }, t('First blocklist check has not run yet.'))
+  const summary = st.hits.length
+    ? badge(t('Listed'), 's-bounced')
+    : st.failed ? badge(t('Incomplete'), 's-queued') : badge(t('Clean'), 's-delivered')
+  return h('div', {},
+    h('p', {}, summary, ' ', t('Last check: ') + fmtTime(st.checked_at), ' · ', st.queries + t(' queries'),
+      st.failed ? ' · ' + st.failed + t(' failed') : '', st.spamhaus ? '' : ' · ' + t('Spamhaus off (no DQS key)')),
+    h('p', { class: 'mono muted' }, st.ips.concat(st.domains).join(', ')),
+    st.hits.length ? table([t('List'), t('Listed'), t('Codes')], st.hits.map((x) =>
+      h('tr', {}, h('td', {}, x.list), h('td', { class: 'mono' }, x.target), h('td', { class: 'mono' }, x.codes.join(', '))))) : '')
+}
+
 async function pageOverview() {
-  const [o, errors] = await Promise.all([api('GET', '/overview'), api('GET', '/logs?level=warn&limit=15')])
+  const [o, errors, bl] = await Promise.all([api('GET', '/overview'), api('GET', '/logs?level=warn&limit=15'), api('GET', '/blocklists', undefined, true).catch(() => null)])
   await apps()
   const out = o.outbound_24h
   $main.replaceChildren(
@@ -221,6 +236,8 @@ async function pageOverview() {
       stat(t('Suppression list'), o.suppressions),
       stat(t('Warnings / errors (24h)'), (o.logs_24h.warn || 0) + ' / ' + (o.logs_24h.error || 0)),
     ),
+    h('h2', {}, t('Blocklists')),
+    blocklistCard(bl),
     h('h2', {}, t('Latest warnings and errors')),
     errors.events.length ? logTable(errors.events) : h('p', { class: 'muted' }, t('No warnings or errors in recent logs.')),
   )
@@ -409,18 +426,33 @@ async function pageOutbound(params) {
         h('td', {}, fmtTime(o.created_at)), h('td', {}, o.app_slug), h('td', { class: 'mono' }, o.from),
         h('td', { class: 'mono' }, o.to), h('td', { class: 'wrap' }, o.subject || ''),
         h('td', {}, badge(o.status, 's-' + o.status), o.attempts ? h('div', { class: 'muted' }, o.attempts + t(' attempts')) : ''),
-        h('td', { class: 'mono wrap' }, o.last_response || '', o.status === 'queued' ? h('div', { class: 'muted' }, t('next: ') + fmtTime(o.next_attempt_at)) : '', o.mx ? h('div', { class: 'muted' }, 'MX ' + o.mx) : '')))
+        h('td', { class: 'mono wrap' }, o.last_response || '', o.status === 'queued' ? h('div', { class: 'muted' }, t('next: ') + fmtTime(o.next_attempt_at)) : '', o.mx ? h('div', { class: 'muted' }, 'MX ' + o.mx) : '')),
+        h('td', {}, o.status === 'queued' ? h('div', { class: 'row' },
+          h('button', { class: 'secondary', onclick: () => queueAction(o.id, 'retry') }, t('Retry now')),
+          h('button', { class: 'secondary', onclick: () => queueAction(o.id, 'cancel') }, t('Cancel delivery'))) : ''))
     }
     before = r.next_before
     more.hidden = !before
   }
   more.onclick = load
+  const queueAction = async (id, action) => {
+    if (action === 'cancel' && !confirm(t('Cancel delivery to this recipient?'))) return
+    await api('POST', '/outbound/' + id + '/' + action)
+    toast(action === 'retry' ? t('Will be tried on the next run') : t('Canceled'))
+    route()
+  }
+  const retryAll = async () => {
+    const r = await api('POST', '/outbound/retry' + qs({ app_id: f.app_id }))
+    toast(r.retried + t(' deferred recipients will be tried now'))
+    route()
+  }
   $main.replaceChildren(
     h('h1', {}, t('Outbound queue')),
+    h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: retryAll }, t('Retry all deferred'))),
     h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
       h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
       h('label', {}, t('Status'), status), h('label', {}, t('Search'), q), h('button', {}, t('Filter'))),
-    h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('App'), t('From'), t('To'), t('Subject'), t('Status'), t('Last response')].map((x) => h('th', {}, x)))), body),
+    h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('App'), t('From'), t('To'), t('Subject'), t('Status'), t('Last response'), ''].map((x) => h('th', {}, x)))), body),
     more,
   )
   await load()
@@ -918,14 +950,20 @@ async function pageWebhook(appId, whId) {
     } }, t('Rotate signing secret'))),
     h('div', { id: 'secret' }),
     deliveries.length
-      ? table([t('Time'), t('Event'), t('Status'), t('Attempt'), t('Last response')], deliveries.map((d) => {
+      ? table([t('Time'), t('Event'), t('Status'), t('Attempt'), t('Last response'), ''], deliveries.map((d) => {
         const payload = h('pre', { class: 'mono', hidden: true }, JSON.stringify(d.payload, null, 1))
         return h('tr', { class: 'click', onclick: () => { payload.hidden = !payload.hidden } },
           h('td', {}, fmtTime(d.created_at)), h('td', {}, d.event_type),
           h('td', {}, badge(d.status, d.status === 'delivered' ? 's-delivered' : d.status === 'failed' ? 's-bounced' : 's-queued'),
             d.next_attempt_at ? h('div', { class: 'muted' }, t('next: ') + fmtTime(d.next_attempt_at)) : ''),
           h('td', {}, d.attempts),
-          h('td', { class: 'mono wrap' }, (d.last_status_code ? 'HTTP ' + d.last_status_code + ' ' : '') + (d.last_error || ''), payload))
+          h('td', { class: 'mono wrap' }, (d.last_status_code ? 'HTTP ' + d.last_status_code + ' ' : '') + (d.last_error || ''), payload),
+          h('td', {}, h('button', { class: 'secondary', onclick: async (e) => {
+            e.stopPropagation()
+            await appApi(appId, 'POST', '/webhooks/' + whId + '/deliveries/' + d.id + '/retry')
+            toast(t('Queued for redelivery'))
+            route()
+          } }, t('Redeliver'))))
       }))
       : h('p', { class: 'muted' }, t('No deliveries yet.')),
   )

@@ -223,6 +223,7 @@ describe('blocklist monitor', () => {
       'Blocklisted: 178.105.247.37',
       'Spamhaus ZEN refused the query',
     ])
+    expect(monitor.status()).toMatchObject({ failed: 1, spamhaus: true, hits })
   })
 
   it('does not call a check with failed queries clean', async () => {

@@ -102,10 +102,35 @@ const throttle = config.OUTBOUND_ENABLED
       maxConnectionsPerProvider: config.OUTBOUND_PROVIDER_CONNECTIONS,
     })
   : undefined
+const blocklists =
+  config.OUTBOUND_IPS.length > 0
+    ? new BlocklistMonitor(
+        {
+          ips: config.OUTBOUND_IPS,
+          domains: config.BLOCKLIST_DOMAINS.length
+            ? config.BLOCKLIST_DOMAINS
+            : [config.MAIL_BASE_DOMAIN],
+          dqsKey: config.SPAMHAUS_DQS_KEY,
+          intervalMs: config.BLOCKLIST_CHECK_MINUTES * 60_000,
+        },
+        alerter,
+        logger,
+      )
+    : null
 const server = serve(
   {
-    fetch: createApp({ db, config, logger, blobs, listen, outboundScan, jobs, warmup, throttle })
-      .fetch,
+    fetch: createApp({
+      db,
+      config,
+      logger,
+      blobs,
+      listen,
+      outboundScan,
+      jobs,
+      warmup,
+      throttle,
+      blocklists: blocklists ?? undefined,
+    }).fetch,
     port: config.PORT,
   },
   (info) => logger.info('listening', { port: info.port }),
@@ -287,21 +312,6 @@ const guard = new ReputationGuard(db, alerter, logger, {
 })
 guard.start()
 
-const blocklists =
-  config.OUTBOUND_IPS.length > 0
-    ? new BlocklistMonitor(
-        {
-          ips: config.OUTBOUND_IPS,
-          domains: config.BLOCKLIST_DOMAINS.length
-            ? config.BLOCKLIST_DOMAINS
-            : [config.MAIL_BASE_DOMAIN],
-          dqsKey: config.SPAMHAUS_DQS_KEY,
-          intervalMs: config.BLOCKLIST_CHECK_MINUTES * 60_000,
-        },
-        alerter,
-        logger,
-      )
-    : null
 blocklists?.start()
 
 const webhooks = new WebhookDispatcher({ db, logger })
