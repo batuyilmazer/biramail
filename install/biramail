@@ -17,7 +17,7 @@ set -eu
 
 [ -r /etc/default/biramail ] && . /etc/default/biramail
 DIR=${BIRAMAIL_DIR:-/opt/biramail}
-DEFAULT_IMAGE=ghcr.io/batuyilmazer/birapizza-mail
+DEFAULT_IMAGE=ghcr.io/batuyilmazer/biramail
 DEFAULT_TAG=main
 
 die() { printf 'biramail: %s\n' "$*" >&2; exit 1; }

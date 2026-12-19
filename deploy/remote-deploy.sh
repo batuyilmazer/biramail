@@ -35,6 +35,13 @@ for f in app.env db.env .env; do
   [ -f "$f" ] || { echo "missing $DIR/$f (run server-setup.sh first)" >&2; exit 1; }
 done
 
+# Old images of this project (also those built before the repository was renamed).
+prune_images() {
+  for src in https://github.com/batuyilmazer/biramail https://github.com/batuyilmazer/birapizza-mail; do
+    docker image prune -f --filter "label=org.opencontainers.image.source=$src" --filter "until=168h" >/dev/null || true
+  done
+}
+
 exec 9>"$DIR/.deploy.lock"
 flock -n 9 || { echo "another deploy is running" >&2; exit 1; }
 
@@ -45,7 +52,7 @@ cat > docker-compose.yml.new
 if grep -q '^COMPOSE_FILE=' .env; then
   rm -f docker-compose.yml.new
   IMAGE=$(sed -n 's/^BIRAMAIL_IMAGE=//p' .env | tail -n 1)
-  IMAGE=${IMAGE:-ghcr.io/batuyilmazer/birapizza-mail}
+  IMAGE=${IMAGE:-ghcr.io/batuyilmazer/biramail}
   LOGIN_CFG=$(mktemp -d)
   trap 'rm -rf "$LOGIN_CFG"' EXIT
   printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG=$LOGIN_CFG docker login ghcr.io -u github-actions --password-stdin >/dev/null
@@ -59,7 +66,7 @@ if grep -q '^COMPOSE_FILE=' .env; then
   echo "starting $TAG"
   if DOCKER_CONFIG=$LOGIN_CFG /usr/local/bin/biramail --dir "$DIR" update --tag "$TAG"; then
     echo "deployed $TAG"
-    docker image prune -f --filter "label=org.opencontainers.image.source=https://github.com/batuyilmazer/birapizza-mail" --filter "until=168h" >/dev/null || true
+    prune_images
     exit 0
   fi
   docker compose logs --tail 80 app >&2 || true
@@ -91,7 +98,7 @@ DOCKER_CONFIG=$LOGIN_CFG docker compose pull app
 echo "starting $TAG"
 if docker compose up -d --wait --wait-timeout 180 --remove-orphans; then
   echo "deployed $TAG (previous: ${PREV_TAG:-none})"
-  docker image prune -f --filter "label=org.opencontainers.image.source=https://github.com/batuyilmazer/birapizza-mail" --filter "until=168h" >/dev/null || true
+  prune_images
   exit 0
 fi
 

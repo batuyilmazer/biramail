@@ -20,7 +20,7 @@ set -eu
 CHECK=""
 [ "${1:-}" = --check ] && { CHECK=yes; shift; }
 DIR=${1:-/server/services/biramail}
-IMAGE_DEFAULT=ghcr.io/batuyilmazer/birapizza-mail
+IMAGE_DEFAULT=ghcr.io/batuyilmazer/biramail
 
 die() { printf 'migrate: %s\n' "$*" >&2; exit 1; }
 say() { printf 'migrate: %s\n' "$*" >&2; }
