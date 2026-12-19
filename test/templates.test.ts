@@ -27,6 +27,22 @@ describe('template rendering', () => {
       magic_link: { link: 'https://a.example/m', expires_in_minutes: 15 },
       invite: { code: 'ABCD-EFGH-JKMN', inviter: 'Batu' },
       notice: { title: 'Bakım', message: 'Yarın 10:00 bakım var.' },
+      welcome: { name: 'Ayşe', action_url: 'https://a.example/start' },
+      subscribe_confirm: { link: 'https://a.example/c?t=1', list: 'Haftalık' },
+      newsletter: {
+        title: 'Aralık bülteni',
+        intro: 'Bu ay neler oldu?',
+        items: [{ title: 'Yeni özellik', text: 'Şablonlar geldi.', url: 'https://a.example/b' }],
+      },
+      login_alert: { time: '2026-12-19 10:00', ip: '203.0.113.7', device: 'Firefox' },
+      receipt: {
+        order_id: 'A-1001',
+        items: [
+          { name: 'Pizza', quantity: 2, amount: '₺400' },
+          { name: 'Ayran', amount: '₺40' },
+        ],
+        total: '₺440',
+      },
     }
     for (const name of TEMPLATE_NAMES) {
       for (const language of ['tr', 'en'] as const) {

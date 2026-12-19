@@ -211,6 +211,48 @@
       "when": 1797596341030,
       "tag": "0029_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797674451155,
+      "tag": "0030_app_templates",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797675007440,
+      "tag": "0031_contacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797675358207,
+      "tag": "0032_topics_segments",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797675754010,
+      "tag": "0033_signup_forms",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797681908883,
+      "tag": "0034_broadcasts",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797683079246,
+      "tag": "0035_warmup",
+      "breakpoints": true
     }
   ]
 }

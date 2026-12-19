@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { Server as TlsServer } from 'node:tls'
 import { serve } from '@hono/node-server'
 import { OpsAlerter } from './alerts/alerter.js'
-import { createApp } from './app.js'
+import { type AppDeps, createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
@@ -36,6 +36,7 @@ import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
 import { QuotaService } from './services/quota.js'
 import { VacationService } from './services/vacation.js'
+import { WarmupService } from './services/warmup.js'
 import { createInboundSmtp } from './smtp/inbound.js'
 import { RspamdClient } from './smtp/spam.js'
 import { createSubmissionSmtp } from './smtp/submission.js'
@@ -83,9 +84,27 @@ const outboundScan =
       }
     : undefined
 
+/** Background jobs createApp builds (the broadcast engine). */
+const jobs: AppDeps['jobs'] = {}
+// Warm-up schedule: the env values seed the settings row once, then the admin panel edits it.
+const warmup = new WarmupService(db, {
+  start: config.WARMUP_START ?? null,
+  schedule: config.WARMUP_SCHEDULE
+    ? parseWarmupSchedule(config.WARMUP_SCHEDULE)
+    : DEFAULT_WARMUP_SCHEDULE,
+})
+await warmup.get()
+const throttle = config.OUTBOUND_ENABLED
+  ? new Throttle(db, {
+      settings: (now) => warmup.throttleSettings(now),
+      providerHourlyFraction: config.OUTBOUND_PROVIDER_HOURLY_FRACTION,
+      maxConnectionsPerProvider: config.OUTBOUND_PROVIDER_CONNECTIONS,
+    })
+  : undefined
 const server = serve(
   {
-    fetch: createApp({ db, config, logger, blobs, listen, outboundScan }).fetch,
+    fetch: createApp({ db, config, logger, blobs, listen, outboundScan, jobs, warmup, throttle })
+      .fetch,
     port: config.PORT,
   },
   (info) => logger.info('listening', { port: info.port }),
@@ -253,14 +272,7 @@ const worker = config.OUTBOUND_ENABLED
       ipv4Only: config.OUTBOUND_IPV4_ONLY,
       alerter,
       mtaSts: { resolver: new MtaStsResolver(), enforce: config.OUTBOUND_MTA_STS },
-      throttle: new Throttle(db, {
-        warmupStart: config.WARMUP_START ? new Date(`${config.WARMUP_START}T00:00:00Z`) : null,
-        schedule: config.WARMUP_SCHEDULE
-          ? parseWarmupSchedule(config.WARMUP_SCHEDULE)
-          : DEFAULT_WARMUP_SCHEDULE,
-        providerHourlyFraction: config.OUTBOUND_PROVIDER_HOURLY_FRACTION,
-        maxConnectionsPerProvider: config.OUTBOUND_PROVIDER_CONNECTIONS,
-      }),
+      throttle,
     })
   : null
 worker?.start()
@@ -293,6 +305,7 @@ blocklists?.start()
 
 const webhooks = new WebhookDispatcher({ db, logger })
 webhooks.start()
+const stopBroadcasts = jobs.broadcasts?.startLoop()
 
 // Expired developer passes suspend their apps (K3).
 const passes = new PassService(db)
@@ -320,6 +333,7 @@ const shutdown = (signal: string) => {
   guard.stop()
   blocklists?.stop()
   void webhooks.stop()
+  void stopBroadcasts?.()
   server.close(() => {
     void (logSink?.stop() ?? Promise.resolve()).then(() => close()).finally(() => process.exit(0))
   })

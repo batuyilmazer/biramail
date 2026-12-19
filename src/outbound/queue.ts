@@ -35,6 +35,8 @@ export interface EnqueueInput {
   expiresAt?: Date | null
   /** Summary stored for status queries (send API). */
   summary?: MessageSummary
+  /** Lower goes first; broadcasts use 10 so transactional mail overtakes them (decision B6). */
+  priority?: number
 }
 
 export interface MessageSummary {
@@ -193,6 +195,7 @@ export class OutboundQueue {
           messageIdHeader: parsed.messageIdHeader,
           scheduledAt,
           expiresAt: input.expiresAt ?? null,
+          priority: input.priority ?? 0,
           ...input.summary,
         })
         .returning()
@@ -223,7 +226,8 @@ export class OutboundQueue {
     })
   }
 
-  private async countLast24h(appId: string): Promise<number> {
+  /** Recipients the app sent to in the last 24 hours (what the daily limit counts). */
+  async countLast24h(appId: string): Promise<number> {
     const [row] = await this.db
       .select({ n: count() })
       .from(outboundRecipients)

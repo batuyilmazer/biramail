@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   bigint,
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -90,6 +91,8 @@ export const apps = pgTable('apps', {
   suspendedByPass: boolean('suspended_by_pass').notNull().default(false),
   /** Outbound messages per rolling 24 hours (IP warm-up and abuse guard). */
   dailySendLimit: integer('daily_send_limit').notNull().default(200),
+  /** Most of the daily limit broadcasts may use, in percent (decision B6). */
+  broadcastShare: integer('broadcast_share').notNull().default(50),
   /**
    * Set when outbound sending is stopped (automatically on high bounce/complaint rates, or by
    * an admin). Queued mail waits and new mail is refused until an admin resumes sending.
@@ -393,6 +396,8 @@ export const outboundMessages = pgTable(
     canceledAt: timestamp('canceled_at', { withTimezone: true }),
     /** Delivery TTL: recipients not delivered by then are dropped (`email.expired`). */
     expiresAt: timestamp('expires_at', { withTimezone: true }),
+    /** Lower goes first: 0 transactional, 10 broadcasts (decision B6). */
+    priority: integer('priority').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('outbound_messages_app_created_idx').on(t.appId, t.createdAt)],
@@ -836,3 +841,326 @@ export const oauthGrants = pgTable(
 )
 
 export type OAuthGrant = typeof oauthGrants.$inferSelect
+
+/** One language version of a stored template: Markdown (put into the layout) or raw HTML. */
+export interface TemplateVariant {
+  subject: string
+  markdown?: string
+  html?: string
+  text?: string
+}
+
+/**
+ * Templates an app stores for itself (`/v1/templates`), used in the send API by name like the
+ * built-in ones. `{{variable}}` placeholders are filled in at send time.
+ */
+export const appTemplates = pgTable(
+  'app_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** Unique in the app; never one of the built-in names. */
+    name: text('name').notNull(),
+    description: text('description'),
+    /** Language used when the request names none or one the template does not have. */
+    defaultLanguage: text('default_language').notNull(),
+    /** Language code (`en`, `tr`) -> content. */
+    variants: jsonb('variants').$type<Record<string, TemplateVariant>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [unique('app_templates_app_name_key').on(t.appId, t.name)],
+)
+
+export type AppTemplate = typeof appTemplates.$inferSelect
+
+/**
+ * People an app sends broadcasts to (`/v1/contacts`). `status` is `subscribed`,
+ * `unsubscribed` (left all broadcasts), `bounced` or `complained`; the last two (and
+ * `unsubscribed` for one-click unsubscribes) follow the app's suppression list through a
+ * trigger on `suppressions`.
+ */
+export const contacts = pgTable(
+  'contacts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    /** Lowercase. */
+    email: text('email').notNull(),
+    firstName: text('first_name'),
+    lastName: text('last_name'),
+    /** Preferred language of broadcasts and templates (`en`, `tr`); null = the app's default. */
+    language: text('language'),
+    /** Free-form values for personalization and segment filters. */
+    properties: jsonb('properties').$type<Record<string, unknown>>().notNull().default({}),
+    status: text('status').notNull().default('subscribed'),
+    /** api | import | form | panel */
+    source: text('source').notNull().default('api'),
+    unsubscribedAt: timestamp('unsubscribed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [
+    unique('contacts_app_email_key').on(t.appId, t.email),
+    index('contacts_app_created_idx').on(t.appId, t.createdAt),
+  ],
+)
+
+export type Contact = typeof contacts.$inferSelect
+
+/**
+ * Subscription preferences a contact chooses (`/v1/topics`), e.g. "Weekly newsletter".
+ * `opt_in`: contacts are subscribed until they leave; `opt_out`: only those who joined.
+ */
+export const topics = pgTable(
+  'topics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    defaultSubscription: text('default_subscription').notNull().default('opt_in'),
+    /** Listed in the preference center. */
+    visible: boolean('visible').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [unique('topics_app_name_key').on(t.appId, t.name)],
+)
+
+export type Topic = typeof topics.$inferSelect
+
+/** A contact's explicit choice for a topic; without a row the topic's default applies. */
+export const contactTopics = pgTable(
+  'contact_topics',
+  {
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id, { onDelete: 'cascade' }),
+    topicId: uuid('topic_id')
+      .notNull()
+      .references(() => topics.id, { onDelete: 'cascade' }),
+    subscribed: boolean('subscribed').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.contactId, t.topicId] }),
+    index('contact_topics_topic_idx').on(t.topicId),
+  ],
+)
+
+/** Filter of a segment: contacts matching all (or any) of the conditions. */
+export interface SegmentFilter {
+  match: 'all' | 'any'
+  conditions: { field: string; op: string; value?: string | number | boolean }[]
+}
+
+/**
+ * Who a broadcast goes to (`/v1/segments`): contacts added by hand plus, when `filter` is
+ * set, every contact matching it.
+ */
+export const segments = pgTable(
+  'segments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description'),
+    filter: jsonb('filter').$type<SegmentFilter>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [unique('segments_app_name_key').on(t.appId, t.name)],
+)
+
+export type Segment = typeof segments.$inferSelect
+
+export const segmentContacts = pgTable(
+  'segment_contacts',
+  {
+    segmentId: uuid('segment_id')
+      .notNull()
+      .references(() => segments.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id')
+      .notNull()
+      .references(() => contacts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.segmentId, t.contactId] }),
+    index('segment_contacts_contact_idx').on(t.contactId),
+  ],
+)
+
+/**
+ * Public signup forms (`/v1/forms`): a hosted page at `/s/<id>` and an embeddable HTML form.
+ * Signups always go through double opt-in (decision B2).
+ */
+export const signupForms = pgTable(
+  'signup_forms',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** Heading and text of the hosted page. */
+    title: text('title'),
+    description: text('description'),
+    /** Topics a signup joins (the visitor picks when there is more than one). */
+    topicIds: jsonb('topic_ids').$type<string[]>().notNull().default([]),
+    segmentId: uuid('segment_id').references(() => segments.id, { onDelete: 'set null' }),
+    askName: boolean('ask_name').notNull().default(false),
+    /** Page and confirmation mail language; null = the install's. */
+    language: text('language'),
+    /** Where the visitor goes after signing up / confirming (`?status=pending|confirmed`). */
+    redirectUrl: text('redirect_url'),
+    /** Sender of the confirmation mail; null = no-reply@<app domain>. */
+    fromAddress: text('from_address'),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [index('signup_forms_app_idx').on(t.appId)],
+)
+
+export type SignupForm = typeof signupForms.$inferSelect
+
+/** Content of a broadcast: Markdown in the ready layout, raw HTML, or a stored template. */
+export interface BroadcastContent {
+  markdown?: string
+  html?: string
+  text?: string
+  /** Name or id of one of the app's stored templates. */
+  template?: string
+}
+
+/**
+ * A newsletter sent to a segment (or all contacts), optionally only to those subscribed to a
+ * topic (`/v1/broadcasts`). draft -> scheduled -> sending -> sent, or canceled.
+ */
+export const broadcasts = pgTable(
+  'broadcasts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    appId: uuid('app_id')
+      .notNull()
+      .references(() => apps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    fromAddress: text('from_address').notNull(),
+    replyTo: jsonb('reply_to').$type<string[]>().notNull().default([]),
+    subject: text('subject'),
+    previewText: text('preview_text'),
+    content: jsonb('content').$type<BroadcastContent>().notNull(),
+    segmentId: uuid('segment_id').references(() => segments.id, { onDelete: 'set null' }),
+    topicId: uuid('topic_id').references(() => topics.id, { onDelete: 'set null' }),
+    /** Open / click tracking; null follows the app's default. */
+    trackOpens: boolean('track_opens'),
+    trackClicks: boolean('track_clicks'),
+    status: text('status').notNull().default('draft'),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    canceledAt: timestamp('canceled_at', { withTimezone: true }),
+    recipientCount: integer('recipient_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => sql`now()`),
+  },
+  (t) => [
+    index('broadcasts_app_created_idx').on(t.appId, t.createdAt),
+    index('broadcasts_due_idx').on(t.status, t.scheduledAt),
+  ],
+)
+
+export type Broadcast = typeof broadcasts.$inferSelect
+
+/**
+ * Who a broadcast goes to, fixed when sending starts. pending -> sent (one outbound message
+ * each), skipped (left the topic or list meanwhile) or failed.
+ */
+export const broadcastRecipients = pgTable(
+  'broadcast_recipients',
+  {
+    broadcastId: uuid('broadcast_id')
+      .notNull()
+      .references(() => broadcasts.id, { onDelete: 'cascade' }),
+    contactId: uuid('contact_id').notNull(),
+    email: text('email').notNull(),
+    status: text('status').notNull().default('pending'),
+    emailId: uuid('email_id').references(() => outboundMessages.id, { onDelete: 'set null' }),
+    error: text('error'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.broadcastId, t.contactId] }),
+    index('broadcast_recipients_status_idx').on(t.broadcastId, t.status),
+    index('broadcast_recipients_email_id_idx').on(t.emailId),
+  ],
+)
+
+/**
+ * IP warm-up settings, one row (id 1). The env values WARMUP_START / WARMUP_SCHEDULE only seed
+ * it; after that the admin panel edits it.
+ */
+export const warmupSettings = pgTable('warmup_settings', {
+  id: integer('id').primaryKey().default(1),
+  /** Warm-up day 1; null switches the daily cap and the hourly provider caps off. */
+  startDate: date('start_date'),
+  /** `[day, cap]` steps. */
+  schedule: jsonb('schedule').$type<[number, number][]>().notNull(),
+  /** Seed mails (add-on) on or off. Only the operator switches them off. */
+  seedingEnabled: boolean('seeding_enabled').notNull().default(true),
+  /** fixed: a count per day; percent: % of the room real traffic leaves; fill: all of it. */
+  volumeMode: text('volume_mode').notNull().default('fill'),
+  volumeValue: integer('volume_value').notNull().default(0),
+  /** At most this many seed mails per seed inbox per day. */
+  perSeedCap: integer('per_seed_cap').notNull().default(10),
+  /** Halve the volume once the schedule is over and spam placement stays low (taper rule). */
+  taperEnabled: boolean('taper_enabled').notNull().default(true),
+  taperedAt: timestamp('tapered_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type WarmupSettings = typeof warmupSettings.$inferSelect
+
+/** Daily inbox placement of seed mails, per seed inbox, as the warm-up add-on reports it. */
+export const warmupReports = pgTable(
+  'warmup_reports',
+  {
+    day: date('day').notNull(),
+    seed: text('seed').notNull(),
+    /** Seed mails found in the inbox, in spam (and rescued), or not found at all. */
+    inbox: integer('inbox').notNull().default(0),
+    spam: integer('spam').notNull().default(0),
+    missing: integer('missing').notNull().default(0),
+    replied: integer('replied').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.seed] })],
+)

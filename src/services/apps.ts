@@ -129,6 +129,8 @@ export class AppService {
       name?: string
       status?: App['status']
       dailySendLimit?: number
+      /** Percent of the daily limit broadcasts may use (decision B6). */
+      broadcastShare?: number
       baseDomainAccess?: boolean
       /** Merged into the stored switches; missing keys keep their value. */
       features?: Partial<AppFeatures>
@@ -250,6 +252,7 @@ export function serializeApp(app: App) {
     mail_domain: app.mailDomain,
     status: app.status,
     daily_send_limit: app.dailySendLimit,
+    broadcast_share: app.broadcastShare,
     max_accounts: app.maxAccounts,
     default_quota_bytes: app.defaultQuotaBytes,
     max_storage_bytes: app.maxStorageBytes,

@@ -10,6 +10,8 @@ published as-is on the project website.
 | [Quickstart](quickstart.md) | Create an app, send your first email, check delivery, receive webhooks |
 | [Migrating from Resend](migrating-from-resend.md) | Use biramail as a drop-in Resend replacement: SDK, webhooks, error codes, differences |
 | [OpenAPI spec](openapi.yaml) | Machine-readable reference of the app API (`/v1`) and the setup endpoints |
+| [Newsletters and templates](newsletters.md) | Stored templates, contacts, topics, segments, signup forms, broadcasts and their webhooks |
+| [React and other frameworks](email-frameworks.md) | Write emails as React, Vue, Svelte, Solid, Astro or Angular components, rendered in your app |
 | [MCP server](mcp.md) | Connect AI assistants to a biramail server: tools, keys, OAuth |
 | [Self-hosting](../install/README.md) | Install with one command, the `biramail` command, proxy modes, backups |
 

@@ -9,7 +9,7 @@ npm install biramail
 ```
 
 ```ts
-import { Biramail, verifyWebhook } from 'biramail'
+import { Biramail, v, verifyWebhook } from 'biramail'
 
 const mail = new Biramail(process.env.BIRAMAIL_API_KEY!, {
   baseUrl: process.env.BIRAMAIL_BASE_URL, // e.g. https://api.example.com
@@ -25,6 +25,16 @@ await mail.emails.get(id)          // status, last_event, per-recipient result
 await mail.emails.cancel(id)       // scheduled emails
 await mail.accounts.create({ localPart: 'ali' })
 await mail.webhooks.create({ url: 'https://app.example.com/hook', events: ['email.delivered', 'email.bounced'] })
+
+// Newsletters (feature `audiences`)
+await mail.contacts.create({ email: 'jane@example.org', firstName: 'Jane', doubleOptIn: true })
+const { data: b } = await mail.broadcasts.create({ name: 'December', from, subject: 'News', markdown: '# Hello {{first_name|there}}' })
+await mail.broadcasts.send(b!.broadcast.id, { scheduledAt: new Date('2027-01-05T09:00:00Z') })
+await mail.templates.create({ name: 'order_shipped', subject: 'On its way', markdown: '...' })
+
+// React emails, rendered locally with react-dom/server (install react and react-dom)
+await mail.emails.send({ from, to, subject: 'Welcome', react: <Welcome name="Jane" /> })
+await mail.templates.push({ name: 'welcome', subject: 'Hi {{first_name}}', react: <Welcome name={v('first_name')} /> })
 
 // In your webhook receiver (with the raw body):
 const event = verifyWebhook(rawBody, req.headers, process.env.BIRAMAIL_WEBHOOK_SECRET!)

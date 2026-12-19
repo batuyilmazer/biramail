@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { AdminSessions, GuestSessions } from './admin/session.js'
+import { AudienceTokens } from './audiences/tokens.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
 import { setBaseDomain } from './lib/base-domain.js'
@@ -13,6 +14,7 @@ import { parseWith } from './lib/validation.js'
 import { mcpRoutes } from './mcp/server.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
+import type { Throttle } from './outbound/throttle.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
 import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { adminLogRoutes } from './routes/admin/logs.js'
@@ -20,29 +22,39 @@ import { adminOverviewRoutes } from './routes/admin/overview.js'
 import { adminPassRoutes } from './routes/admin/passes.js'
 import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
+import { adminWarmupRoutes } from './routes/admin/warmup.js'
 import { clientConfigRoutes } from './routes/client-config.js'
 import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { consoleOAuthRoutes, oauthRoutes } from './routes/oauth.js'
+import { subscribeRoutes } from './routes/subscribe.js'
 import { trackingRoutes } from './routes/tracking.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { v1AccountSettingsRoutes } from './routes/v1/account-settings.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
+import { v1SegmentRoutes, v1TopicRoutes } from './routes/v1/audiences.js'
+import { v1BroadcastRoutes } from './routes/v1/broadcasts.js'
 import { v1CatchAllRoutes } from './routes/v1/catch-all.js'
+import { v1ContactRoutes } from './routes/v1/contacts.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
 import { v1EmailRoutes } from './routes/v1/emails.js'
+import { v1FormRoutes } from './routes/v1/forms.js'
 import { v1InviteRoutes, v1SignupRoutes } from './routes/v1/invites.js'
 import { v1MagicLinkRoutes } from './routes/v1/magic-links.js'
 import { v1MessageRoutes } from './routes/v1/messages.js'
 import { v1TemplateRoutes } from './routes/v1/templates.js'
+import { v1WarmupRoutes } from './routes/v1/warmup.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
+import { AudienceService } from './services/audiences.js'
 import { BaseAddressService } from './services/base-addresses.js'
+import { BroadcastService } from './services/broadcasts.js'
 import { CatchAllService } from './services/catch-all.js'
+import { ContactService } from './services/contacts.js'
 import { type DomainResolver, DomainService } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
@@ -52,6 +64,9 @@ import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
 import { SetupService } from './services/setup.js'
+import { SubscriptionService } from './services/subscriptions.js'
+import { TemplateService } from './services/templates.js'
+import { WarmupService } from './services/warmup.js'
 import { WebhookService } from './services/webhooks.js'
 import type { BlobStore } from './store/blobs.js'
 import { TrackingTokens } from './tracking/tracking.js'
@@ -84,6 +99,12 @@ export interface AppDeps {
   outboundScan?: OutboundScanOptions
   /** MCP OAuth state (tests replace the CIMD fetcher through it). */
   oauthService?: OAuthService
+  /** IP warm-up settings (index.ts builds it, seeded from env, and shares it with the throttle). */
+  warmup?: WarmupService
+  /** The delivery worker's throttle, for the panel's list of paused receivers. */
+  throttle?: Throttle
+  /** Background jobs created by the app; filled in by createApp (index.ts starts them, tests tick them). */
+  jobs?: { broadcasts?: BroadcastService }
 }
 
 /** Where TLS reports for our domains go: our report sink address and the HTTPS endpoint. */
@@ -99,6 +120,9 @@ export function createApp({
   resolver,
   outboundScan,
   oauthService,
+  jobs,
+  warmup: warmupDep,
+  throttle,
 }: AppDeps) {
   setBaseDomain(config.MAIL_BASE_DOMAIN)
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
@@ -122,6 +146,7 @@ export function createApp({
     { tokens: trackingTokens, baseUrl: publicApiUrl },
   )
   const invites = new InviteService(db, accounts, { emails, queue })
+  const warmup = warmupDep ?? new WarmupService(db)
   const app = new Hono<AppEnv>()
 
   app.use('*', async (c, next) => {
@@ -164,6 +189,34 @@ export function createApp({
   const webhookRoutes = v1WebhookRoutes(webhookService)
   const addressRoutes = v1AddressRoutes(baseAddresses)
   const catchAllRoutes = v1CatchAllRoutes(new CatchAllService(db))
+  const templates = new TemplateService(db)
+  const templateRoutes = v1TemplateRoutes(templates)
+  const contactService = new ContactService(db)
+  const audiences = new AudienceService(db)
+  const subscriptions = new SubscriptionService(db, {
+    contacts: contactService,
+    audiences,
+    emails,
+    queue,
+    tokens: new AudienceTokens(
+      createHmac('sha256', config.ADMIN_TOKEN).update('audiences').digest('hex'),
+    ),
+    baseUrl: publicApiUrl.replace(/\/+$/, ''),
+  })
+  const contactRoutes = v1ContactRoutes(contactService, audiences, subscriptions)
+  const formRoutes = v1FormRoutes(subscriptions, publicApiUrl.replace(/\/+$/, ''))
+  const broadcastService = new BroadcastService(db, {
+    audiences,
+    templates,
+    subscriptions,
+    emails,
+    queue,
+    logger,
+  })
+  if (jobs) jobs.broadcasts = broadcastService
+  const broadcastRoutes = v1BroadcastRoutes(broadcastService)
+  const topicRoutes = v1TopicRoutes(audiences)
+  const segmentRoutes = v1SegmentRoutes(audiences, contactService)
   const setup = new SetupService({
     apps,
     domains,
@@ -257,6 +310,12 @@ export function createApp({
         ['/webhooks', webhookRoutes],
         ['/addresses', addressRoutes],
         ['/catch-all', catchAllRoutes],
+        ['/templates', templateRoutes],
+        ['/contacts', contactRoutes],
+        ['/topics', topicRoutes],
+        ['/segments', segmentRoutes],
+        ['/forms', formRoutes],
+        ['/broadcasts', broadcastRoutes],
       ],
     }),
   )
@@ -290,6 +349,12 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/webhooks', webhookRoutes)
   app.route('/admin/apps/:appId/v1/addresses', addressRoutes)
   app.route('/admin/apps/:appId/v1/catch-all', catchAllRoutes)
+  app.route('/admin/apps/:appId/v1/templates', templateRoutes)
+  app.route('/admin/apps/:appId/v1/contacts', contactRoutes)
+  app.route('/admin/apps/:appId/v1/topics', topicRoutes)
+  app.route('/admin/apps/:appId/v1/segments', segmentRoutes)
+  app.route('/admin/apps/:appId/v1/forms', formRoutes)
+  app.route('/admin/apps/:appId/v1/broadcasts', broadcastRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -304,6 +369,7 @@ export function createApp({
   })
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
+  app.route('/admin/warmup', adminWarmupRoutes(warmup, throttle))
   app.route('/admin', adminOverviewRoutes(db))
 
   // Public: mail client autoconfiguration, MTA-STS policy and TLS reports.
@@ -328,6 +394,8 @@ export function createApp({
   // Public: one-click unsubscribe links in mail (RFC 8058).
   app.route('/unsubscribe', unsubscribeRoutes(db, unsubscribeTokens, logger))
   app.route('/t', trackingRoutes(db, trackingTokens, logger))
+  // Public: signup forms, double opt-in and the preference center.
+  app.route('/', subscribeRoutes(subscriptions, logger))
 
   // Public: invite holders have no API key. Must stay above the API key middleware.
   app.route('/v1/signup', v1SignupRoutes(invites))
@@ -336,14 +404,20 @@ export function createApp({
   app.route('/v1/accounts', accountRoutes)
   app.route('/v1/accounts', messageRoutes)
   app.route('/v1/accounts', accountSettingsRoutes)
-  app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES))
+  app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES, templates))
   app.route('/v1/invites', v1InviteRoutes(invites))
-  app.route('/v1/templates', v1TemplateRoutes())
+  app.route('/v1/templates', templateRoutes)
+  app.route('/v1/contacts', contactRoutes)
+  app.route('/v1/topics', topicRoutes)
+  app.route('/v1/segments', segmentRoutes)
+  app.route('/v1/forms', formRoutes)
+  app.route('/v1/broadcasts', broadcastRoutes)
   app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
   app.route('/v1/addresses', addressRoutes)
   app.route('/v1/catch-all', catchAllRoutes)
+  app.route('/v1/warmup', v1WarmupRoutes(warmup, config.BASE_DOMAIN_APP))
 
   const jmap = jmapRoutes({
     db,

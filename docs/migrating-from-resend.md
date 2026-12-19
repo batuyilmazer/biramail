@@ -139,6 +139,9 @@ verifyWebhook(rawBody, headers, secret)
 | `email.expired` | A recipient wasn't reached within the email's `ttl` |
 | `email.received` | Mail arrived in one of the app's mailboxes |
 | `account.quota_warning` | A mailbox passed 90% of its quota |
+| `contact.created`, `contact.updated`, `contact.deleted` | Same meaning as Resend's; imports announce new contacts only |
+| `contact.subscribed`, `contact.unsubscribed` | Double opt-in confirmed / left all broadcasts or one topic (`scope`, `topics`, `broadcast_id`) |
+| `broadcast.sent` | A broadcast finished; carries its recipient and engagement counts |
 
 Resend's `email.failed` has no separate event: a send that can't be accepted fails at the API
 call, and a delivery that fails permanently is `email.bounced`.
@@ -176,13 +179,15 @@ biramail-only codes you may see: `feature_disabled` (403, the operator turned a 
 - `GET /v1/emails` pages with `next_cursor` / `cursor` instead of `has_more`.
 - `last_event` can also be `queued`, `deferred`, `canceled` or `expired`, and `GET /v1/emails/:id`
   adds per-recipient status under `recipients`.
+- `react` works the same in the biramail SDK and is rendered in your process with
+  `react-dom/server` (no extra render package). See [React and other frameworks](email-frameworks.md).
+- Contacts, segments, topics and broadcasts exist with one audience per app (no audience ids)
+  and `{{first_name}}`-style placeholders. See [Newsletters](newsletters.md#coming-from-resend).
 - Domains: `/v1/domains` takes `{ "domain" }` and verifies by TXT record. Its shape differs from
   Resend's domains API.
 
 **Not available (yet)**
 
-- Audiences, contacts, segments, topics and broadcasts. A newsletter/mailing-list feature is
-  planned. For now, `unsubscribe: true` on a send adds one-click List-Unsubscribe headers.
 - API key management through the app API. Keys are created by the operator (console or
   `POST /admin/apps/:id/keys`).
 - Resend's SMTP relay with an API key as password. biramail's SMTP submission (587/465) signs in

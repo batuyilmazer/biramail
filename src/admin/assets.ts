@@ -5,6 +5,7 @@
 import { language, t } from '../i18n/index.js'
 import { TR } from '../i18n/tr.js'
 import { brandName, PRODUCT, SDK_PACKAGE } from '../lib/brand.js'
+import { AUDIENCE_JS } from './audience-ui.js'
 
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 
@@ -55,6 +56,7 @@ export const panelHtml = () => `<!doctype html>
     <a href="#/accounts" data-admin>${t('Accounts')}</a>
     <a href="#/outbound" data-admin>${t('Outbound queue')}</a>
     <a href="#/suppressions" data-admin>${t('Suppression list')}</a>
+    <a href="#/warmup" data-admin>${t('IP warm-up')}</a>
     <a href="#/passes" data-admin>${t('Developer invites')}</a>
     <a href="#/logs">${t('Logs')}</a>
     <a href="#/mcp">MCP</a>
@@ -105,6 +107,10 @@ pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 .copy{margin:.6rem 0}.copy pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.6rem}
 textarea{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 .secret{padding:.6rem;border:1px dashed var(--warn);border-radius:6px;word-break:break-all}
+.tabs{margin:0 0 1rem;border-bottom:1px solid var(--line);padding-bottom:.4rem}.tabs a{color:var(--muted);text-decoration:none}.tabs a.active{color:var(--fg);font-weight:600}
+.mail-frame{width:100%;height:640px;border:1px solid var(--line);border-radius:6px;background:#fff;margin-top:.6rem}
+.edit{display:flex;flex-direction:column;gap:.6rem}.edit textarea{width:100%}fieldset{border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column;gap:.5rem}
+.form-card{margin-bottom:.8rem}.conds{display:flex;flex-direction:column;gap:.4rem;margin:.4rem 0}.preview{margin-top:.6rem}
 `
 
 export const PANEL_JS = `'use strict'
@@ -253,6 +259,7 @@ const FEATURE_LABELS = {
   webhooks: 'Webhooks',
   custom_domains: t('Custom domains'),
   catch_all: 'Catch-all',
+  audiences: t('Contacts and broadcasts'),
 }
 
 /** The guest's pass limits, shown on their screens. */
@@ -317,6 +324,7 @@ async function pageApp(id) {
   await apps()
   const reload = () => pageApp(id)
   const limit = h('input', { type: 'number', min: 0, value: a.daily_send_limit })
+  const share = h('input', { type: 'number', min: 0, max: 100, value: a.broadcast_share })
   const keyName = h('input', { placeholder: t('Key name'), required: true })
   const secret = h('div')
   $main.replaceChildren(
@@ -339,7 +347,12 @@ async function pageApp(id) {
       isAdmin() ? h('a', { href: '#/outbound?app_id=' + id }, t('Outbound')) : '',
       isAdmin() && a.owner_pass_id ? h('a', { href: '#/passes/' + a.owner_pass_id }, t('Invite')) : '',
       h('a', { href: '#/logs?app_id=' + id }, t('Logs')),
+      a.features.audiences !== false ? h('a', { href: '#/apps/' + id + '/audience' }, t('Contacts and broadcasts')) : '',
+      a.features.audiences === false && a.features.templates !== false ? h('a', { href: '#/apps/' + id + '/audience?tab=templates' }, t('Templates')) : '',
     ),
+    a.features.audiences !== false ? h('form', { class: 'row card', onsubmit: async (e) => { e.preventDefault(); await api('PATCH', '/apps/' + id, { broadcast_share: Number(share.value) }); toast(t('Saved')); reload() } },
+      h('label', {}, t('Broadcast share of the daily limit (%)'), share), h('button', {}, t('Save')),
+      h('span', { class: 'muted' }, t('Broadcasts never use more than this; transactional mail always goes first.'))) : '',
     featuresForm(a, reload),
     h('h2', {}, t('API keys')),
     h('form', { class: 'filters', onsubmit: async (e) => {
@@ -437,6 +450,88 @@ async function pageSuppressions(params) {
   )
 }
 
+// IP warm-up: the schedule and seed volume, today's budget and seed inbox placement.
+const VOLUME_MODES = { fixed: 'Fixed count per day', percent: '% of the room real traffic leaves', fill: 'Fill the remainder (flexible)' }
+const pct = (x) => (x === null || x === undefined ? '' : (x * 100).toFixed(1) + '%')
+
+async function pageWarmup() {
+  const w = await api('GET', '/warmup')
+  const s = w.settings
+  const b = w.budget
+  const start = h('input', { type: 'date', value: s.start_date || '' })
+  const schedule = h('textarea', { rows: 2, cols: 60, class: 'mono' }, s.schedule.map((x) => x[0] + ':' + x[1]).join(', '))
+  const mode = h('select', {}, Object.entries(VOLUME_MODES).map(([k, v]) => h('option', { value: k, selected: k === s.volume_mode }, t(v))))
+  const value = h('input', { type: 'number', min: 0, value: s.volume_value })
+  const valueLabel = h('label', {}, '', value)
+  const showValue = () => {
+    valueLabel.hidden = mode.value === 'fill'
+    valueLabel.firstChild.textContent = mode.value === 'percent' ? t('Percent') : t('Mails per day')
+    value.max = mode.value === 'percent' ? 100 : ''
+  }
+  mode.onchange = showValue
+  showValue()
+  const perSeed = h('input', { type: 'number', min: 1, max: 1000, value: s.per_seed_cap })
+  const taper = h('input', { type: 'checkbox', checked: s.taper_enabled })
+  const save = async (patch, msg) => { await api('PATCH', '/warmup', patch); toast(msg || t('Saved')); pageWarmup() }
+  const stateBadge = !s.seeding_enabled
+    ? badge(t('seed mails off'), 's-suspended')
+    : s.tapered_at ? badge(t('tapered (half volume) since ') + fmtTime(s.tapered_at), 's-paused') : badge(t('seed mails on'), 's-active')
+  const pauses = w.pauses === null
+    ? h('p', { class: 'muted' }, t('This process does not deliver mail, so it has no pause list.'))
+    : w.pauses.length === 0
+      ? h('p', { class: 'muted' }, t('No receiver is paused.'))
+      : table([t('Receiver'), t('Paused until'), t('Back-off')], w.pauses.map((p) => h('tr', {},
+        h('td', { class: 'mono' }, p.key), h('td', {}, fmtTime(p.until)), h('td', {}, Math.round(p.backoff_ms / 60000) + ' ' + t('min')))))
+  $main.replaceChildren(
+    h('h1', {}, t('IP warm-up')),
+    h('p', { class: 'muted' }, t('The daily cap grows by the schedule. Seed mails (warm-up add-on) only use the room real traffic leaves under the cap; real mail always goes first. The budget is recomputed every hour.')),
+    h('div', { class: 'row card' }, stateBadge,
+      h('button', { class: s.seeding_enabled ? 'danger' : 'secondary', onclick: async () => {
+        if (s.seeding_enabled && !confirm(t('Seed mails stop completely until you switch them on again. Continue?'))) return
+        await save({ seeding_enabled: !s.seeding_enabled })
+      } }, s.seeding_enabled ? t('Switch seed mails off') : t('Switch seed mails on'))),
+    h('div', { class: 'grid' },
+      stat(t('Warm-up day'), s.day === null ? t('not started') : s.day + ' / ' + s.schedule_end_day),
+      stat(t('Daily cap today'), b.cap),
+      stat(t('Real mail (24h + queued)'), b.real),
+      stat(t('Seed mails (24h)'), w.attempts_24h.warmup),
+      stat(t('Seed budget today'), b.today + (b.target !== b.today ? ' (' + t('target ') + b.target + ')' : '')),
+      stat(t('Seed mails left today'), b.remaining),
+      stat(t('Seed inboxes'), w.seeds === null ? '–' : w.seeds),
+    ),
+    b.reason ? h('p', { class: 'muted' }, t('Note: ') + t(b.reason)) : '',
+    h('form', { class: 'card more', onsubmit: async (e) => {
+      e.preventDefault()
+      await save({
+        start_date: start.value || null,
+        schedule: schedule.value,
+        volume_mode: mode.value,
+        ...(mode.value === 'fill' ? {} : { volume_value: Number(value.value || 0) }),
+        per_seed_cap: Number(perSeed.value),
+        taper_enabled: taper.checked,
+      })
+    } },
+      h('h2', {}, t('Settings')),
+      h('div', { class: 'row' },
+        h('label', {}, t('Day 1 (empty: no caps)'), start),
+        h('label', {}, t('Schedule (day:cap, …)'), schedule)),
+      h('div', { class: 'row more' },
+        h('label', {}, t('Seed volume'), mode), valueLabel,
+        h('label', {}, t('Per seed inbox per day, at most'), perSeed)),
+      h('label', { class: 'row more' }, taper, t('Taper: after the schedule, when seed spam placement stays under 5% for 14 days, halve the volume and keep it running')),
+      h('div', { class: 'more' }, h('button', {}, t('Save')))),
+    h('h2', {}, t('Seed inbox placement')),
+    w.placement.length === 0
+      ? h('p', { class: 'muted' }, t('No reports from the warm-up add-on yet.'))
+      : table([t('Day'), t('Seed inboxes'), t('Inbox'), t('Spam'), t('Missing'), t('Replied'), t('Spam rate')], w.placement.map((d) => h('tr', {},
+        h('td', {}, d.day), h('td', {}, d.seeds), h('td', {}, d.inbox), h('td', {}, d.spam), h('td', {}, d.missing), h('td', {}, d.replied),
+        h('td', {}, d.spam_rate !== null && d.spam_rate >= 0.05 ? badge(pct(d.spam_rate), 's-bounced') : pct(d.spam_rate))))),
+    h('h2', {}, t('Paused receivers')),
+    h('p', { class: 'muted' }, t('After a rate-limit reply (421 / 4.7.x) a provider waits 15 min, doubling up to 4 h; a block waits 4 h at once.')),
+    pauses,
+  )
+}
+
 function logRow(e) {
   const fields = Object.keys(e.fields || {}).length ? JSON.stringify(e.fields, null, 1) : ''
   const short = fields.replace(/\\s+/g, ' ').slice(0, 160)
@@ -521,7 +616,7 @@ async function pageLogs(params) {
 // ---------------------------------------------------------------- per-app (acts as the app)
 
 const appApi = (appId, method, path, body) => api(method, '/apps/' + appId + '/v1' + path, body)
-const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.opened', 'email.clicked', 'email.received', 'account.quota_warning']
+const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.opened', 'email.clicked', 'email.received', 'account.quota_warning', 'contact.created', 'contact.updated', 'contact.deleted', 'contact.subscribed', 'contact.unsubscribed', 'broadcast.sent']
 const addrList = (list) => (list || []).map((a) => a.name ? a.name + ' <' + a.email + '>' : a.email).join(', ')
 const showSecret = (label, value, boxId) => {
   const box = document.getElementById(boxId || 'secret')
@@ -1140,6 +1235,7 @@ async function pageMcp() {
 
 // ---------------------------------------------------------------- router
 
+${AUDIENCE_JS}
 async function route() {
   clearInterval(liveTimer); liveTimer = null
   const [path, query] = (location.hash.slice(1) || '/').split('?')
@@ -1150,7 +1246,7 @@ async function route() {
     a.classList.toggle('active', target === (parts[0] || ''))
   }
   $main.replaceChildren(h('p', { class: 'muted' }, t('Loading…')))
-  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes']
+  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes', 'warmup']
   if (!isAdmin() && adminOnly.includes(parts[0] || '') && !(parts[0] === 'apps')) { location.hash = '#/apps'; return }
   try {
     if (parts[0] === 'mcp') await pageMcp()
@@ -1160,12 +1256,16 @@ async function route() {
     else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[3]) await pageAccount(parts[1], parts[3], params)
     else if (parts[0] === 'apps' && parts[2] === 'domains' && parts[3]) await pageDomain(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[2] === 'webhooks' && parts[3]) await pageWebhook(parts[1], parts[3])
+    else if (parts[0] === 'apps' && parts[2] === 'audience') await pageAudience(parts[1], params)
+    else if (parts[0] === 'apps' && parts[2] === 'broadcasts' && parts[3]) await pageBroadcast(parts[1], parts[3])
+    else if (parts[0] === 'apps' && parts[2] === 'templates' && parts[3]) await pageTemplate(parts[1], decodeURIComponent(parts[3]))
     else if (parts[0] === 'apps' && parts[1]) await pageApp(parts[1])
     else if (parts[0] === 'setup') await pageSetup()
     else if (parts[0] === 'apps') await pageApps()
     else if (parts[0] === 'accounts') await pageAccounts(params)
     else if (parts[0] === 'outbound') await pageOutbound(params)
     else if (parts[0] === 'suppressions') await pageSuppressions(params)
+    else if (parts[0] === 'warmup') await pageWarmup()
     else if (parts[0] === 'logs') await pageLogs(params)
     else await pageOverview()
   } catch (err) {

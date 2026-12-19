@@ -34,7 +34,17 @@ tags:
   - name: Emails
     description: Send transactional email (Resend-compatible) and follow its delivery.
   - name: Templates
-    description: Built-in templates (verification code, magic link, notice, ...).
+    description: Built-in templates (verification code, magic link, notice, ...) and the app's own stored templates.
+  - name: Contacts
+    description: People the app sends broadcasts to (feature `audiences`).
+  - name: Topics
+    description: Subscription preferences contacts choose (feature `audiences`).
+  - name: Segments
+    description: Groups of contacts a broadcast goes to (feature `audiences`).
+  - name: Broadcasts
+    description: Newsletters to a segment and topic, sent at low priority within the app's broadcast share (feature `audiences`).
+  - name: Forms
+    description: Public signup forms with double opt-in, and the preference center (feature `audiences`).
   - name: Accounts
     description: Mailboxes of the app (receive mail, IMAP/JMAP/POP3 login).
   - name: Messages
@@ -49,6 +59,8 @@ tags:
     description: Send addresses on the shared base domain.
   - name: Catch-all
     description: Account that receives mail for unknown addresses of a domain.
+  - name: Warm-up
+    description: For the IP warm-up add-on. Only the base domain app's key may call these.
   - name: Invites
     description: Invite codes that let people open an account themselves.
   - name: Magic links
@@ -294,10 +306,10 @@ paths:
     get:
       operationId: listTemplates
       tags: [Templates]
-      summary: List built-in templates
+      summary: List built-in and stored templates
       responses:
         "200":
-          description: Templates and their variables.
+          description: "Built-in templates (`type: builtin`) followed by the app's own (`type: custom`)."
           content:
             application/json:
               schema:
@@ -306,18 +318,118 @@ paths:
                   templates:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        name: { $ref: "#/components/schemas/TemplateName" }
-                        description: { type: string }
-                        languages: { type: array, items: { type: string, enum: [tr, en] } }
-                        variables:
-                          type: array
-                          items:
-                            type: object
-                            properties:
-                              name: { type: string }
-                              required: { type: boolean }
+                      oneOf:
+                        - { $ref: "#/components/schemas/BuiltinTemplate" }
+                        - { $ref: "#/components/schemas/StoredTemplate" }
+    post:
+      operationId: createTemplate
+      tags: [Templates]
+      summary: Store a template
+      description: |
+        Content is Markdown (rendered into the ready layout) or raw HTML, with `{{variable}}`
+        placeholders; `{{variable|fallback}}` prints the fallback when the variable is missing or
+        empty. `{{app_name}}` is always available. Give the content per language in `languages`,
+        or for one language directly as `subject` + `markdown`/`html` (+ `text`), stored under
+        `language`. Names are unique per app and cannot be a built-in name. At most 200 per app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TemplateInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The stored template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { template: { $ref: "#/components/schemas/StoredTemplate" } }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/templates/preview:
+    post:
+      operationId: previewTemplateDraft
+      tags: [Templates]
+      summary: Render unsaved template content
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TemplateInput" }
+                - type: object
+                  properties:
+                    variables: { type: object, additionalProperties: true }
+                    preview_language: { type: string, enum: [tr, en] }
+      responses:
+        "200": { $ref: "#/components/responses/RenderedEmail" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/templates/{name}:
+    parameters:
+      - {
+          name: name,
+          in: path,
+          required: true,
+          description: "Built-in name, or the name or id of a stored template.",
+          schema: { type: string },
+        }
+    get:
+      operationId: getTemplate
+      tags: [Templates]
+      summary: Get a template
+      responses:
+        "200":
+          description: The template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  template:
+                    oneOf:
+                      - { $ref: "#/components/schemas/BuiltinTemplate" }
+                      - { $ref: "#/components/schemas/StoredTemplate" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateTemplate
+      tags: [Templates]
+      summary: Change a stored template
+      description: |
+        Flat fields change the variant of `language` (default: the current default language) and
+        keep the other languages; `languages` replaces all content; `language` alone changes the
+        default. Built-in templates answer `422 builtin_template`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TemplateInput" }
+                - type: object
+                  properties: { description: { type: [string, "null"] } }
+      responses:
+        "200":
+          description: The changed template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { template: { $ref: "#/components/schemas/StoredTemplate" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      operationId: deleteTemplate
+      tags: [Templates]
+      summary: Delete a stored template
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: "`builtin_template`: built-in templates cannot be deleted." }
   /v1/templates/{name}/preview:
     post:
       operationId: previewTemplate
@@ -328,7 +440,8 @@ paths:
             name: name,
             in: path,
             required: true,
-            schema: { $ref: "#/components/schemas/TemplateName" },
+            description: "Built-in name, or the name or id of a stored template.",
+            schema: { type: string },
           }
       requestBody:
         content:
@@ -339,16 +452,8 @@ paths:
                 variables: { type: object, additionalProperties: true }
                 language: { type: string, enum: [tr, en] }
       responses:
-        "200":
-          description: The rendered email.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  subject: { type: string }
-                  html: { type: string }
-                  text: { type: string }
+        "200": { $ref: "#/components/responses/RenderedEmail" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
   /v1/accounts:
@@ -725,6 +830,753 @@ paths:
             message/rfc822:
               schema: { type: string, format: binary }
 
+  /v1/contacts:
+    get:
+      operationId: listContacts
+      tags: [Contacts]
+      summary: List contacts
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 50 },
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/ContactStatus" } }
+        - {
+            name: search,
+            in: query,
+            description: "Part of the address or name.",
+            schema: { type: string },
+          }
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, enum: [list] }
+                  data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+                  next_cursor: { type: [string, "null"] }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createContact
+      tags: [Contacts]
+      summary: Add a contact
+      description: |
+        An address already on the app's suppression list starts as `bounced`, `complained` or
+        `unsubscribed`. At most 100,000 contacts per app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/ContactInput" }
+                - type: object
+                  required: [email]
+                  properties:
+                    double_opt_in:
+                      type: boolean
+                      description: "Start as `pending` and mail a confirmation link (template `subscribe_confirm`); `topics` are joined on confirmation."
+                    topics: { type: array, items: { type: string, format: uuid } }
+                    segments:
+                      type: array
+                      items: { type: string, format: uuid }
+                      description: "Joined right away (pending contacts get no broadcasts)."
+                    redirect_url:
+                      type: string
+                      format: uri
+                      description: "Where the confirmation link leads afterwards (`?status=confirmed`)."
+      responses:
+        "201":
+          description: "The contact; with `double_opt_in` also `confirmation_email_id` (null when the address already got 3 confirmations today)."
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/contacts/import:
+    post:
+      operationId: importContacts
+      tags: [Contacts]
+      summary: Import up to 10,000 contacts
+      description: |
+        JSON `{ contacts: [ContactInput], on_conflict? }` or a CSV file (`Content-Type: text/csv`,
+        `,` or `;` separated) with a header row: `email` (required), `first_name`, `last_name`,
+        `language`, `unsubscribed` (`true`/`1`/`yes`/`evet`); every other column becomes a
+        property. Existing addresses are updated (`on_conflict=update`, properties merged) or left
+        alone (`skip`). An import can unsubscribe a contact but never subscribes one again.
+      parameters:
+        - {
+            name: on_conflict,
+            in: query,
+            schema: { type: string, enum: [update, skip], default: update },
+          }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contacts]
+              properties:
+                contacts:
+                  {
+                    type: array,
+                    maxItems: 10000,
+                    items: { $ref: "#/components/schemas/ContactInput" },
+                  }
+                on_conflict: { type: string, enum: [update, skip] }
+          text/csv:
+            schema: { type: string }
+      responses:
+        "200":
+          description: What happened to the rows. Invalid rows are listed, the rest are imported.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created: { type: integer }
+                  updated: { type: integer }
+                  skipped: { type: integer }
+                  errors:
+                    type: array
+                    items:
+                      type: object
+                      properties: { row: { type: integer }, message: { type: string } }
+        "413": { description: Larger than 10 MB. }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/contacts/export:
+    get:
+      operationId: exportContacts
+      tags: [Contacts]
+      summary: Export all contacts
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
+      responses:
+        "200":
+          description: A file download; CSV has one column per property.
+          content:
+            text/csv: { schema: { type: string } }
+            application/json:
+              schema:
+                type: object
+                properties:
+                  { data: { type: array, items: { $ref: "#/components/schemas/Contact" } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/contacts/stats:
+    get:
+      operationId: getContactStats
+      tags: [Contacts]
+      summary: Contact counts
+      responses:
+        "200":
+          description: Contacts by status, and new contacts and unsubscribes in the last 30 days.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, enum: [contact_stats] }
+                  total: { type: integer }
+                  subscribed: { type: integer }
+                  pending: { type: integer }
+                  unsubscribed: { type: integer }
+                  bounced: { type: integer }
+                  complained: { type: integer }
+                  last_30_days:
+                    type: object
+                    properties:
+                      created: { type: integer }
+                      unsubscribed: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/contacts/{ref}:
+    parameters:
+      - {
+          name: ref,
+          in: path,
+          required: true,
+          description: "Contact id or email address.",
+          schema: { type: string },
+        }
+    get:
+      operationId: getContact
+      tags: [Contacts]
+      summary: Get a contact
+      responses:
+        "200":
+          description: The contact.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateContact
+      tags: [Contacts]
+      summary: Change a contact
+      description: |
+        `properties` are merged; a `null` value removes one. `unsubscribed: false` subscribes an
+        unsubscribed contact again; bounced and complained contacts answer `422 contact_suppressed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactInput" }
+      responses:
+        "200":
+          description: The changed contact.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { contact: { $ref: "#/components/schemas/Contact" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { description: "`contact_suppressed`." }
+    delete:
+      operationId: deleteContact
+      tags: [Contacts]
+      summary: Delete a contact
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/contacts/{ref}/topics:
+    parameters:
+      - {
+          name: ref,
+          in: path,
+          required: true,
+          description: "Contact id or email address.",
+          schema: { type: string },
+        }
+    get:
+      operationId: getContactTopics
+      tags: [Contacts]
+      summary: Topics of a contact
+      responses:
+        "200":
+          description: Every topic of the app with whether the contact gets it (its choice, else the topic's default).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/Topic" }
+                        - { type: object, properties: { subscribed: { type: boolean } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateContactTopics
+      tags: [Contacts]
+      summary: Change a contact's topics
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topics]
+              properties:
+                topics:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, subscribed]
+                    properties:
+                      { id: { type: string, format: uuid }, subscribed: { type: boolean } }
+      responses:
+        "200": { description: "The contact's topics, as in GET." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: Unknown topic. }
+  /v1/topics:
+    get:
+      operationId: listTopics
+      tags: [Topics]
+      summary: List topics
+      responses:
+        "200":
+          description: Oldest first.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Topic" } } },
+                }
+    post:
+      operationId: createTopic
+      tags: [Topics]
+      summary: Create a topic
+      description: "`opt_in`: contacts get it until they leave; `opt_out`: only contacts who joined. Invisible topics are not listed in the preference center. At most 50 per app."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TopicInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The topic.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { topic: { $ref: "#/components/schemas/Topic" } } }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/topics/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getTopic
+      tags: [Topics]
+      summary: Get a topic
+      responses:
+        "200":
+          description: The topic.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { topic: { $ref: "#/components/schemas/Topic" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateTopic
+      tags: [Topics]
+      summary: Change a topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopicInput" }
+      responses:
+        "200": { description: The changed topic. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      operationId: deleteTopic
+      tags: [Topics]
+      summary: Delete a topic
+      responses:
+        "204": { description: "Deleted, with the contacts' choices for it." }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/segments:
+    get:
+      operationId: listSegments
+      tags: [Segments]
+      summary: List segments
+      responses:
+        "200":
+          description: Oldest first, with `contact_count`.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Segment" } } },
+                }
+    post:
+      operationId: createSegment
+      tags: [Segments]
+      summary: Create a segment
+      description: "Members are the contacts added by hand plus, with a `filter`, every contact matching it. At most 100 per app."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/SegmentInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The segment.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { segment: { $ref: "#/components/schemas/Segment" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/segments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getSegment
+      tags: [Segments]
+      summary: Get a segment
+      responses:
+        "200":
+          description: The segment.
+          content:
+            application/json:
+              schema:
+                { type: object, properties: { segment: { $ref: "#/components/schemas/Segment" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateSegment
+      tags: [Segments]
+      summary: Change a segment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SegmentInput" }
+      responses:
+        "200": { description: The changed segment. }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteSegment
+      tags: [Segments]
+      summary: Delete a segment
+      responses:
+        "204": { description: Deleted (the contacts stay). }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/segments/{id}/contacts:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listSegmentContacts
+      tags: [Segments]
+      summary: Members of a segment
+      parameters:
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 50 },
+          }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/ContactStatus" } }
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+                  next_cursor: { type: [string, "null"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: addSegmentContacts
+      tags: [Segments]
+      summary: Add contacts by hand
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contacts]
+              properties:
+                contacts:
+                  {
+                    type: array,
+                    maxItems: 1000,
+                    items: { type: string, description: "Contact id or email address." },
+                  }
+      responses:
+        "200":
+          description: How many were added; references that are no contact of the app.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  added: { type: integer }
+                  not_found: { type: array, items: { type: string } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/segments/{id}/contacts/{ref}:
+    delete:
+      operationId: removeSegmentContact
+      tags: [Segments]
+      summary: Remove a hand-added contact
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - {
+            name: ref,
+            in: path,
+            required: true,
+            description: "Contact id or email address.",
+            schema: { type: string },
+          }
+      responses:
+        "204": { description: Removed (a contact matching the filter stays a member). }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/broadcasts:
+    get:
+      operationId: listBroadcasts
+      tags: [Broadcasts]
+      summary: List broadcasts
+      responses:
+        "200":
+          description: Newest first (at most 200).
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Broadcast" } } },
+                }
+    post:
+      operationId: createBroadcast
+      tags: [Broadcasts]
+      summary: Create a broadcast draft
+      description: |
+        Content is one of `markdown` (ready layout), `html` or `template` (a stored template;
+        its subject is used unless `subject` is given). Per contact: `{{email}}`,
+        `{{first_name}}`, `{{last_name}}`, `{{properties.<name>}}` (also `{{<name>}}`),
+        `{{unsubscribe_url}}`, `{{preferences_url}}`, `{{app_name}}`; missing values print empty
+        or the `{{name|fallback}}`. Every mail gets a footer with unsubscribe and preference
+        links and `List-Unsubscribe` one-click headers (leaves the topic when the broadcast has
+        one, else all broadcasts).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/BroadcastInput" }
+                - { type: object, required: [name, from] }
+      responses:
+        "201":
+          description: The draft.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties: { broadcast: { $ref: "#/components/schemas/Broadcast" } },
+                }
+        "422": { $ref: "#/components/responses/ValidationError" }
+  /v1/broadcasts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getBroadcast
+      tags: [Broadcasts]
+      summary: Get a broadcast with recipient counts
+      responses:
+        "200":
+          description: The broadcast.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties: { broadcast: { $ref: "#/components/schemas/Broadcast" } },
+                }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateBroadcast
+      tags: [Broadcasts]
+      summary: Change a draft or scheduled broadcast
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BroadcastInput" }
+      responses:
+        "200": { description: The changed broadcast. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`broadcast_started`: it is sending, sent or canceled." }
+    delete:
+      operationId: deleteBroadcast
+      tags: [Broadcasts]
+      summary: Delete a broadcast that is not sending
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`broadcast_started`: cancel it first." }
+  /v1/broadcasts/{id}/preview:
+    post:
+      operationId: previewBroadcast
+      tags: [Broadcasts]
+      summary: Render for one contact without sending
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              {
+                type: object,
+                properties:
+                  {
+                    email:
+                      {
+                        type: string,
+                        format: email,
+                        description: "A contact to render for; a stand-in without one.",
+                      },
+                  },
+              }
+      responses:
+        "200": { $ref: "#/components/responses/RenderedEmail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/broadcasts/{id}/test:
+    post:
+      operationId: testBroadcast
+      tags: [Broadcasts]
+      summary: Send a test to up to 5 addresses
+      description: "Subject prefixed with `[Test]`; personalised as the address's contact when it is one. Counts toward the daily limit."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to:
+                  oneOf:
+                    - { type: string, format: email }
+                    - { type: array, maxItems: 5, items: { type: string, format: email } }
+      responses:
+        "200":
+          description: The test emails.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    {
+                      data:
+                        {
+                          type: array,
+                          items:
+                            { type: object, properties: { id: { type: string, format: uuid } } },
+                        },
+                    },
+                }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/broadcasts/{id}/send:
+    post:
+      operationId: sendBroadcast
+      tags: [Broadcasts]
+      summary: Send now or schedule
+      description: |
+        At `scheduled_at` (now when missing or past; at most 30 days ahead) the audience is fixed:
+        `subscribed` contacts of the segment (all contacts without one) that get the topic. The
+        engine then queues personalised mails in batches at low priority (transactional mail
+        goes first), within `broadcast_share` percent of the app's daily limit (default 50).
+        Contacts who leave meanwhile are skipped.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              { type: object, properties: { scheduled_at: { type: string, format: date-time } } }
+      responses:
+        "200": { description: "The broadcast, now `scheduled`." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`broadcast_started`." }
+  /v1/broadcasts/{id}/cancel:
+    post:
+      operationId: cancelBroadcast
+      tags: [Broadcasts]
+      summary: Cancel a scheduled or sending broadcast
+      description: Recipients not reached yet are skipped; mail already queued is still delivered.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: The canceled broadcast with counts. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`not_cancelable`." }
+
+  /v1/forms:
+    get:
+      operationId: listForms
+      tags: [Forms]
+      summary: List signup forms
+      responses:
+        "200":
+          description: Oldest first.
+          content:
+            application/json:
+              schema:
+                {
+                  type: object,
+                  properties:
+                    { data: { type: array, items: { $ref: "#/components/schemas/Form" } } },
+                }
+    post:
+      operationId: createForm
+      tags: [Forms]
+      summary: Create a signup form
+      description: |
+        Hosted at `url` (`/s/<id>`); `embed_html` is a plain HTML form for any site. A signup
+        creates a `pending` contact (or reuses the existing one) and mails a confirmation link;
+        confirming subscribes it, joins the chosen topics (the visitor picks when the form has
+        several) and the segment. The page answers the same whether or not the address was known.
+        Posts may be form-encoded or JSON (CORS open); 20 per client per 10 minutes, 3
+        confirmation mails per address per day. At most 20 forms per app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/FormInput" }
+                - { type: object, required: [name] }
+      responses:
+        "201":
+          description: The form.
+          content:
+            application/json:
+              schema: { type: object, properties: { form: { $ref: "#/components/schemas/Form" } } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "422": { description: "Unknown topic or segment, or a `from` the app may not send from." }
+  /v1/forms/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getForm
+      tags: [Forms]
+      summary: Get a signup form
+      responses:
+        "200":
+          description: The form.
+          content:
+            application/json:
+              schema: { type: object, properties: { form: { $ref: "#/components/schemas/Form" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateForm
+      tags: [Forms]
+      summary: Change a signup form
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FormInput" }
+      responses:
+        "200": { description: The changed form. }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteForm
+      tags: [Forms]
+      summary: Delete a signup form
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/webhooks:
     post:
       operationId: createWebhook
@@ -1082,6 +1934,85 @@ paths:
       responses:
         "204": { description: Removed. }
 
+  /v1/warmup/budget:
+    get:
+      operationId: getWarmupBudget
+      tags: [Warm-up]
+      summary: Today's seed mail budget
+      description: >-
+        How many seed mails (send them with the tag `warmup`) may still go out today. Real mail
+        goes first: the budget only uses the room under the day's warm-up cap that real traffic
+        leaves, then the per-seed ceiling applies. Ask again every hour.
+      parameters:
+        - {
+            name: seeds,
+            in: query,
+            required: false,
+            schema: { type: integer, minimum: 0 },
+            description: Number of seed inboxes (default the latest report's count).,
+          }
+      responses:
+        "200":
+          description: The budget.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cap: { type: integer, description: Daily cap of the schedule today. }
+                  real:
+                    {
+                      type: integer,
+                      description: Real delivery attempts in 24h plus real mail queued.,
+                    }
+                  target: { type: integer, description: What the volume setting asks for. }
+                  today: { type: integer, description: Seed mails allowed today. }
+                  sent_today: { type: integer }
+                  remaining: { type: integer }
+                  reason: { type: [string, "null"] }
+                  seeding_enabled: { type: boolean }
+                  per_seed_cap: { type: integer }
+                  tapered: { type: boolean }
+                  tag:
+                    {
+                      type: object,
+                      properties: { name: { type: string }, value: { type: string } },
+                    }
+                  recompute_after_seconds: { type: integer }
+        "403": { description: Not the base domain app. }
+  /v1/warmup/reports:
+    post:
+      operationId: reportWarmupPlacement
+      tags: [Warm-up]
+      summary: Report where seed mails landed
+      description: Per seed inbox counts of a day; a later report of the same day and seed replaces the earlier one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seeds]
+              properties:
+                day: { type: string, format: date, description: "UTC day, default today." }
+                seeds:
+                  type: array
+                  items:
+                    type: object
+                    required: [seed, inbox, spam]
+                    properties:
+                      seed: { type: string, description: Seed inbox address. }
+                      inbox: { type: integer, minimum: 0 }
+                      spam: { type: integer, minimum: 0 }
+                      missing: { type: integer, minimum: 0 }
+                      replied: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema: { type: object, properties: { stored: { type: integer } } }
+
   /v1/invites:
     post:
       operationId: createInvite
@@ -1413,6 +2344,16 @@ components:
         key with a different body gets `422`; while the first request runs, `409`.
       schema: { type: string, minLength: 1, maxLength: 256 }
   responses:
+    RenderedEmail:
+      description: The rendered email.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              subject: { type: string }
+              html: { type: string }
+              text: { type: string }
     Unauthorized:
       description: Missing or invalid credentials.
       content:
@@ -1472,7 +2413,294 @@ components:
           items: { type: string }
     TemplateName:
       type: string
-      enum: [verify_email, verification_code, password_reset, magic_link, invite, notice]
+      description: A built-in name (see the enum), or the name or id of one of the app's stored templates.
+      examples:
+        [
+          verify_email,
+          verification_code,
+          password_reset,
+          magic_link,
+          invite,
+          notice,
+          welcome,
+          subscribe_confirm,
+          newsletter,
+          login_alert,
+          receipt,
+        ]
+    ContactStatus:
+      type: string
+      enum: [subscribed, pending, unsubscribed, bounced, complained]
+      description: "`pending` waits for its double opt-in confirmation. `bounced`, `complained` (and `unsubscribed` for one-click unsubscribes) follow the app's suppression list."
+    ContactInput:
+      type: object
+      properties:
+        email: { type: string, format: email }
+        first_name: { type: [string, "null"], maxLength: 200 }
+        last_name: { type: [string, "null"], maxLength: 200 }
+        language: { type: [string, "null"], enum: [tr, en, null] }
+        properties:
+          type: object
+          description: "Up to 50 values (string, number, boolean); names are letters, digits and _ and work as template variables."
+          additionalProperties: { type: [string, number, boolean, "null"] }
+        unsubscribed: { type: boolean }
+    Contact:
+      type: object
+      properties:
+        object: { type: string, enum: [contact] }
+        id: { type: string, format: uuid }
+        email: { type: string }
+        first_name: { type: [string, "null"] }
+        last_name: { type: [string, "null"] }
+        language: { type: [string, "null"] }
+        properties: { type: object, additionalProperties: true }
+        status: { $ref: "#/components/schemas/ContactStatus" }
+        unsubscribed: { type: boolean, description: "true unless status is subscribed" }
+        source: { type: string, enum: [api, import, form, panel] }
+        unsubscribed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TopicInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: [string, "null"], maxLength: 500 }
+        default_subscription: { type: string, enum: [opt_in, opt_out], default: opt_in }
+        visible: { type: boolean, default: true }
+    Topic:
+      type: object
+      properties:
+        object: { type: string, enum: [topic] }
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        default_subscription: { type: string, enum: [opt_in, opt_out] }
+        visible: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SegmentFilter:
+      type: object
+      required: [conditions]
+      properties:
+        match: { type: string, enum: [all, any], default: all }
+        conditions:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [field, op]
+            properties:
+              field:
+                type: string
+                description: "email, first_name, last_name, language, status, source, created_at or properties.<name>"
+              op:
+                type: string
+                enum: [eq, neq, contains, starts_with, exists, not_exists, gt, gte, lt, lte]
+                description: "contains/starts_with ignore case; gt/lt compare numbers when the value is a number; created_at takes gt/gte/lt/lte with a date."
+              value: { type: [string, number, boolean] }
+    SegmentInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        description: { type: [string, "null"], maxLength: 500 }
+        filter:
+          oneOf:
+            - { $ref: "#/components/schemas/SegmentFilter" }
+            - { type: "null" }
+    Segment:
+      type: object
+      properties:
+        object: { type: string, enum: [segment] }
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        filter:
+          oneOf:
+            - { $ref: "#/components/schemas/SegmentFilter" }
+            - { type: "null" }
+        contact_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BroadcastInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 200 }
+        from:
+          {
+            type: string,
+            description: "An address of the app, optionally with a name: `News <news@shop.example.com>`.",
+          }
+        reply_to:
+          oneOf:
+            - { type: string }
+            - { type: array, maxItems: 5, items: { type: string } }
+        subject: { type: string, maxLength: 500 }
+        preview_text:
+          {
+            type: [string, "null"],
+            maxLength: 300,
+            description: "Hidden preheader shown in inbox lists.",
+          }
+        markdown: { type: string }
+        html: { type: string }
+        text:
+          {
+            type: [string, "null"],
+            description: "Plain-text part; derived from the body when missing.",
+          }
+        template: { type: string, description: "Name or id of a stored template." }
+        segment_id: { type: [string, "null"], format: uuid, description: "null: all contacts." }
+        topic_id:
+          {
+            type: [string, "null"],
+            format: uuid,
+            description: "Only contacts who get this topic; unsubscribe links leave it.",
+          }
+        tracking:
+          type: object
+          properties: { opens: { type: boolean }, clicks: { type: boolean } }
+    Broadcast:
+      allOf:
+        - { $ref: "#/components/schemas/BroadcastInput" }
+        - type: object
+          properties:
+            object: { type: string, enum: [broadcast] }
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [draft, scheduled, sending, sent, canceled] }
+            scheduled_at: { type: [string, "null"], format: date-time }
+            started_at: { type: [string, "null"], format: date-time }
+            completed_at: { type: [string, "null"], format: date-time }
+            canceled_at: { type: [string, "null"], format: date-time }
+            recipient_count: { type: integer }
+            recipients:
+              type: object
+              description: "In single-broadcast answers."
+              properties:
+                pending: { type: integer }
+                sent: { type: integer }
+                skipped: { type: integer }
+                failed: { type: integer }
+            engagement:
+              type: object
+              description: "In single-broadcast answers. Recipient mails with at least one such event."
+              properties:
+                delivered: { type: integer }
+                bounced: { type: integer }
+                complained: { type: integer }
+                opened: { type: integer }
+                clicked: { type: integer }
+                unsubscribed: { type: integer }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    FormInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        title: { type: [string, "null"], maxLength: 200 }
+        description: { type: [string, "null"], maxLength: 2000 }
+        topic_ids: { type: array, maxItems: 20, items: { type: string, format: uuid } }
+        segment_id: { type: [string, "null"], format: uuid }
+        ask_name: { type: boolean, default: false }
+        language: { type: [string, "null"], enum: [tr, en, null] }
+        redirect_url:
+          type: [string, "null"]
+          format: uri
+          description: "Where visitors go after signing up (`?status=pending`) and confirming (`?status=confirmed`)."
+        from:
+          {
+            type: [string, "null"],
+            format: email,
+            description: "Sender of the confirmation mail; default no-reply@<app domain>.",
+          }
+        enabled: { type: boolean, default: true }
+    Form:
+      allOf:
+        - { $ref: "#/components/schemas/FormInput" }
+        - type: object
+          properties:
+            object: { type: string, enum: [form] }
+            id: { type: string, format: uuid }
+            url: { type: string, format: uri }
+            embed_html: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    BuiltinTemplate:
+      type: object
+      properties:
+        name:
+          type: string
+          enum:
+            [
+              verify_email,
+              verification_code,
+              password_reset,
+              magic_link,
+              invite,
+              notice,
+              welcome,
+              subscribe_confirm,
+              newsletter,
+              login_alert,
+              receipt,
+            ]
+        type: { type: string, enum: [builtin] }
+        description: { type: string }
+        languages: { type: array, items: { type: string, enum: [tr, en] } }
+        variables:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              required: { type: boolean }
+    TemplateContent:
+      type: object
+      required: [subject]
+      description: One language version. Exactly one of `markdown` and `html`.
+      properties:
+        subject: { type: string, maxLength: 500 }
+        markdown: { type: string }
+        html: { type: string }
+        text: { type: string, description: "Plain-text part; derived from the body when missing." }
+    TemplateInput:
+      type: object
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" }
+        description: { type: string, maxLength: 500 }
+        language: { type: string, enum: [tr, en], description: "Default language." }
+        subject: { type: string }
+        markdown: { type: string }
+        html: { type: string }
+        text: { type: string }
+        languages:
+          type: object
+          properties:
+            tr: { $ref: "#/components/schemas/TemplateContent" }
+            en: { $ref: "#/components/schemas/TemplateContent" }
+    StoredTemplate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, enum: [custom] }
+        description: { type: [string, "null"] }
+        default_language: { type: string, enum: [tr, en] }
+        languages: { type: array, items: { type: string, enum: [tr, en] } }
+        variables:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              required: { type: boolean, description: "false when every use has a fallback" }
+        content:
+          type: object
+          properties:
+            tr: { $ref: "#/components/schemas/TemplateContent" }
+            en: { $ref: "#/components/schemas/TemplateContent" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     TemplateRef:
       type: object
       required: [name]
@@ -1562,6 +2790,7 @@ components:
           complained,
           opened,
           clicked,
+          unsubscribed,
           null,
         ]
     Email:
@@ -1815,6 +3044,12 @@ components:
         - email.clicked
         - email.received
         - account.quota_warning
+        - contact.created
+        - contact.updated
+        - contact.deleted
+        - contact.subscribed
+        - contact.unsubscribed
+        - broadcast.sent
     Webhook:
       type: object
       properties:

@@ -20,6 +20,7 @@ import type { UnsubscribeTokens } from '../unsubscribe/token.js'
 import { recordEmailEvents } from '../webhooks/events.js'
 import { assertOwnAddress, domainOf } from './domains.js'
 import type { MessageStore } from './messages.js'
+import { isWarmupTags, WARMUP_PRIORITY } from './warmup.js'
 
 export const MAX_RECIPIENTS = 50
 export const MAX_BATCH = 100
@@ -341,6 +342,8 @@ export class EmailService {
       scheduledAt: email.scheduledAt,
       expiresAt: email.expiresAt,
       summary: email.summary,
+      // Warm-up seed mails wait behind real mail.
+      ...(isWarmupTags(email.summary?.tags) ? { priority: WARMUP_PRIORITY } : {}),
     })
     if (account) {
       try {

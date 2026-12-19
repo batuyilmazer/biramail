@@ -16,6 +16,8 @@ import { ApiError } from './errors.js'
  * - `webhooks`: `/v1/webhooks`
  * - `custom_domains`: the app's own domains (`/v1/domains`)
  * - `catch_all`: catch-all accounts for the app's domains (`/v1/catch-all`); off by default
+ * - `audiences`: contacts, topics, segments and broadcasts (`/v1/contacts` ...); off by default
+ *   for apps of guest passes (decision B7), on for the admin's
  */
 export const APP_FEATURES = [
   'mailboxes',
@@ -27,10 +29,13 @@ export const APP_FEATURES = [
   'webhooks',
   'custom_domains',
   'catch_all',
+  'audiences',
 ] as const
 
 /** Features that stay off until they are turned on explicitly. */
 const DEFAULT_OFF: ReadonlySet<string> = new Set(['catch_all'])
+/** Also off by default in apps opened with a guest pass. */
+const DEFAULT_OFF_FOR_GUESTS: ReadonlySet<string> = new Set(['audiences'])
 
 export type AppFeature = (typeof APP_FEATURES)[number]
 export type AppFeatures = Record<AppFeature, boolean>
@@ -47,6 +52,7 @@ export const featurePatchSchema = z
     webhooks: z.boolean().optional(),
     custom_domains: z.boolean().optional(),
     catch_all: z.boolean().optional(),
+    audiences: z.boolean().optional(),
   } satisfies Record<AppFeature, z.ZodOptional<z.ZodBoolean>>)
   .strict()
 
@@ -55,17 +61,18 @@ export const featurePatchSchema = z
  * stored is on (so apps created before a feature existed keep working), except the DEFAULT_OFF
  * ones.
  */
-export function appFeatures(app: Pick<App, 'features'>): AppFeatures {
+export function appFeatures(app: FeatureSource): AppFeatures {
   const stored = (app.features ?? {}) as Partial<Record<string, unknown>>
+  const guest = Boolean(app.ownerPassId)
+  const defaultOn = (f: string) => !DEFAULT_OFF.has(f) && !(guest && DEFAULT_OFF_FOR_GUESTS.has(f))
   return Object.fromEntries(
-    APP_FEATURES.map((f) => [
-      f,
-      stored[f] === undefined ? !DEFAULT_OFF.has(f) : stored[f] !== false,
-    ]),
+    APP_FEATURES.map((f) => [f, stored[f] === undefined ? defaultOn(f) : stored[f] !== false]),
   ) as AppFeatures
 }
 
-export function hasFeature(app: Pick<App, 'features'>, feature: AppFeature): boolean {
+type FeatureSource = Pick<App, 'features'> & Partial<Pick<App, 'ownerPassId'>>
+
+export function hasFeature(app: FeatureSource, feature: AppFeature): boolean {
   return appFeatures(app)[feature]
 }
 
@@ -74,7 +81,7 @@ export const featureDisabled = (feature: AppFeature) =>
     feature,
   })
 
-export function assertFeature(app: Pick<App, 'features'>, feature: AppFeature): void {
+export function assertFeature(app: FeatureSource, feature: AppFeature): void {
   if (!hasFeature(app, feature)) throw featureDisabled(feature)
 }
 

@@ -287,8 +287,8 @@ function appTools() {
     }),
     send_email: define({
       description:
-        'Send an email (Resend compatible). Give html and/or text, or a built-in template ' +
-        '({ name, variables, language }); see list_templates.',
+        'Send an email (Resend compatible). Give html and/or text, or a template ' +
+        '({ name, variables, language }): built-in or stored by the app; see list_templates.',
       input: z.object({
         from: z.string().max(320),
         to: z.union([z.string(), z.array(z.string()).max(50)]),
@@ -322,10 +322,31 @@ function appTools() {
       run: (a, call) => call('GET', `/emails${qs(a)}`),
     }),
     list_templates: define({
-      description: 'Built-in templates and their variables.',
+      description: 'Built-in and stored templates of the app, with their variables.',
       input: z.object({}),
       readOnly: true,
       run: (_a, call) => call('GET', '/templates'),
+    }),
+    save_template: define({
+      description:
+        'Create a stored template, or replace the content of one with the same name. Content is ' +
+        'Markdown (put into the ready layout) or HTML, with {{variable}} or ' +
+        '{{variable|fallback}} placeholders.',
+      input: z.object({
+        name: z.string().max(64),
+        description: z.string().max(500).optional(),
+        language: z.enum(['tr', 'en']).optional(),
+        subject: z.string().max(500),
+        markdown: z.string().optional(),
+        html: z.string().optional(),
+        text: z.string().optional(),
+      }),
+      run: async (a, call) => {
+        const created = await call('POST', '/templates', a)
+        if (created.status !== 409) return created
+        const { name, ...rest } = a
+        return call('PATCH', `/templates/${encodeURIComponent(name)}`, rest)
+      },
     }),
     list_accounts: define({
       description: 'Mailbox accounts of the app.',
@@ -448,6 +469,194 @@ function appTools() {
       description: 'Claim <local_part>@<base domain> as a send address (needs base domain access).',
       input: z.object({ local_part: z.string().max(64) }),
       run: (a, call) => call('POST', '/addresses', a),
+    }),
+    ...audienceTools(),
+  }
+}
+
+/** Newsletter tools of an app (feature `audiences`): contacts, topics, segments, broadcasts. */
+function audienceTools() {
+  const lang = z.enum(['tr', 'en'])
+  const content = {
+    subject: z.string().max(998).optional(),
+    preview_text: z.string().max(300).optional(),
+    markdown: z.string().optional(),
+    html: z.string().optional(),
+    template: z.string().max(64).optional(),
+    segment_id: uuid.optional(),
+    topic_id: uuid.optional(),
+  }
+  return {
+    contact_stats: define({
+      description: 'How many contacts the app has, by status, and the last 30 days.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/contacts/stats'),
+    }),
+    list_contacts: define({
+      description: 'Newsletter contacts, newest first; search matches email and names.',
+      input: z.object({
+        search: z.string().max(200).optional(),
+        status: z
+          .enum(['subscribed', 'pending', 'unsubscribed', 'bounced', 'complained'])
+          .optional(),
+        limit: z.number().int().min(1).max(100).default(50),
+        cursor: z.string().optional(),
+      }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/contacts${qs(a)}`),
+    }),
+    add_contact: define({
+      description:
+        'Add a newsletter contact. With double_opt_in a confirmation email goes out and the ' +
+        'contact is pending until it confirms; topics/segments (ids) apply after confirming.',
+      input: z.object({
+        email: z.string().max(320),
+        first_name: z.string().max(200).optional(),
+        last_name: z.string().max(200).optional(),
+        language: lang.optional(),
+        properties: z.record(z.string(), z.unknown()).optional(),
+        double_opt_in: z.boolean().optional(),
+        topics: z.array(uuid).optional(),
+        segments: z.array(uuid).optional(),
+      }),
+      run: (a, call) => call('POST', '/contacts', a),
+    }),
+    update_contact: define({
+      description:
+        'Change a contact (by id or email): names, language, properties (merged; null removes ' +
+        'one) or unsubscribed.',
+      input: z.object({
+        contact: z.string().max(320),
+        first_name: z.string().max(200).nullable().optional(),
+        last_name: z.string().max(200).nullable().optional(),
+        language: lang.nullable().optional(),
+        properties: z.record(z.string(), z.unknown()).optional(),
+        unsubscribed: z.boolean().optional(),
+      }),
+      run: ({ contact, ...rest }, call) =>
+        call('PATCH', `/contacts/${encodeURIComponent(contact)}`, rest),
+    }),
+    delete_contact: define({
+      description: 'Delete a contact (by id or email).',
+      input: z.object({ contact: z.string().max(320) }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/contacts/${encodeURIComponent(a.contact)}`),
+    }),
+    list_topics: define({
+      description: 'Topics contacts can choose in the preference center.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/topics'),
+    }),
+    create_topic: define({
+      description:
+        'Create a topic. opt_in: everyone gets it until they leave; opt_out: only those who join.',
+      input: z.object({
+        name: z.string().max(100),
+        description: z.string().max(500).optional(),
+        default_subscription: z.enum(['opt_in', 'opt_out']).optional(),
+        visible: z.boolean().optional(),
+      }),
+      run: (a, call) => call('POST', '/topics', a),
+    }),
+    list_segments: define({
+      description: 'Segments (who a broadcast goes to), with contact counts.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/segments'),
+    }),
+    create_segment: define({
+      description:
+        'Create a segment. filter: { match: all|any, conditions: [{ field, op, value }] }; fields ' +
+        'email, first_name, last_name, language, status, source, created_at, properties.<name>; ' +
+        'ops eq, neq, contains, starts_with, exists, not_exists, gt, gte, lt, lte.',
+      input: z.object({
+        name: z.string().max(100),
+        description: z.string().max(500).optional(),
+        filter: z
+          .object({
+            match: z.enum(['all', 'any']).optional(),
+            conditions: z
+              .array(
+                z.object({
+                  field: z.string().max(100),
+                  op: z.string().max(20),
+                  value: z.union([z.string(), z.number(), z.boolean()]).optional(),
+                }),
+              )
+              .max(20),
+          })
+          .optional(),
+      }),
+      run: (a, call) => call('POST', '/segments', a),
+    }),
+    list_broadcasts: define({
+      description: 'Broadcasts (newsletters) of the app.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/broadcasts'),
+    }),
+    get_broadcast: define({
+      description: 'A broadcast with its recipient and engagement counts.',
+      input: z.object({ broadcast_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/broadcasts/${a.broadcast_id}`),
+    }),
+    create_broadcast: define({
+      description:
+        'Draft a broadcast. Content: markdown (ready layout), html or a stored template name. ' +
+        'Placeholders: {{first_name|fallback}}, {{properties.x}}, {{email}}. The unsubscribe ' +
+        'footer is added. No segment: all subscribed contacts; a topic narrows it to its ' +
+        'subscribers. Check it with preview_broadcast and send_test_broadcast before sending.',
+      input: z.object({
+        name: z.string().max(200),
+        from: z.string().max(320),
+        reply_to: z.union([z.string(), z.array(z.string())]).optional(),
+        ...content,
+      }),
+      run: (a, call) => call('POST', '/broadcasts', a),
+    }),
+    update_broadcast: define({
+      description: 'Change a draft or scheduled broadcast.',
+      input: z.object({
+        broadcast_id: uuid,
+        name: z.string().max(200).optional(),
+        from: z.string().max(320).optional(),
+        ...content,
+      }),
+      run: ({ broadcast_id, ...rest }, call) => call('PATCH', `/broadcasts/${broadcast_id}`, rest),
+    }),
+    preview_broadcast: define({
+      description: 'Render a broadcast for one contact (by email) or a stand-in, without sending.',
+      input: z.object({ broadcast_id: uuid, email: z.string().max(320).optional() }),
+      readOnly: true,
+      run: ({ broadcast_id, ...rest }, call) =>
+        call('POST', `/broadcasts/${broadcast_id}/preview`, rest),
+    }),
+    send_test_broadcast: define({
+      description: 'Send a broadcast now to up to 5 test addresses ([Test] in the subject).',
+      input: z.object({
+        broadcast_id: uuid,
+        to: z.union([z.string(), z.array(z.string()).max(5)]),
+      }),
+      run: ({ broadcast_id, ...rest }, call) =>
+        call('POST', `/broadcasts/${broadcast_id}/test`, rest),
+    }),
+    send_broadcast: define({
+      description:
+        'Send a broadcast to its whole audience now, or at scheduled_at (ISO time). This mails ' +
+        'real people: confirm with the user first.',
+      input: z.object({ broadcast_id: uuid, scheduled_at: z.string().optional() }),
+      destructive: true,
+      run: ({ broadcast_id, ...rest }, call) =>
+        call('POST', `/broadcasts/${broadcast_id}/send`, rest),
+    }),
+    cancel_broadcast: define({
+      description: 'Stop a scheduled or running broadcast; recipients not reached yet are skipped.',
+      input: z.object({ broadcast_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('POST', `/broadcasts/${a.broadcast_id}/cancel`),
     }),
   }
 }

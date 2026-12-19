@@ -32,7 +32,7 @@ curl -fsSL .../install.sh | sudo sh -s -- --domain example.com --yes
 | `biramail status` / `logs [service]` | Containers and their logs |
 | `biramail doctor` | Checks DNS, reverse DNS, ports, TLS, HTTPS and blocklists, says how to fix each problem |
 | `biramail dns` | DNS records: table, `--format zone` (BIND) or `--json` |
-| `biramail update [--tag T]` | Pulls the image, refreshes the compose files, restarts; rolls back if unhealthy |
+| `biramail update [--tag T]` | Pulls the app image, refreshes the compose files, restarts; rolls back if unhealthy. `--all` also updates PostgreSQL, Rspamd, Redis and the proxy images |
 | `biramail backup` | Database, mail store and config into `/opt/biramail/backups/<time>` (keeps 7) |
 | `biramail restore <folder>` | Puts a backup back |
 | `biramail admin-token` | Prints the token for the panel at `https://<api host>/console` |

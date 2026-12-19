@@ -54,9 +54,12 @@ const ConfigSchema = z.object({
   /** Remote SMTP port for outbound delivery (25; other values only for testing). */
   OUTBOUND_PORT: z.coerce.number().int().min(1).max(65535).default(25),
   OUTBOUND_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
-  /** Warm-up day 1 (YYYY-MM-DD). Unset: no daily cap and no hourly provider caps. */
+  /**
+   * Warm-up day 1 (YYYY-MM-DD). Unset: no daily cap and no hourly provider caps. Only seeds the
+   * warm-up settings on first start; after that the admin panel's "IP warm-up" tab edits them.
+   */
   WARMUP_START: z.iso.date().optional(),
-  /** Warm-up steps `day:cap,...`; defaults to the approved plan (50 → 25k over 35 days). */
+  /** Warm-up steps `day:cap,...` (first start only, like WARMUP_START); default 50 → 25k over 35 days. */
   WARMUP_SCHEDULE: z.string().optional(),
   OUTBOUND_PROVIDER_HOURLY_FRACTION: z.coerce.number().gt(0).max(1).default(0.1),
   OUTBOUND_PROVIDER_CONNECTIONS: z.coerce.number().int().min(1).max(50).default(2),

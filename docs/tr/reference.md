@@ -71,7 +71,10 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET | `/v1/domains`, `/v1/domains/:id` | app anahtarı | Alan adları, durum ve DNS kayıtları |
 | POST | `/v1/domains/:id/verify` | app anahtarı | DNS'i kontrol et; TXT doğruysa alan adı açılır |
 | DELETE | `/v1/domains/:id` | app anahtarı | Alan adını kaldır (üzerinde hesap yoksa) |
-| GET | `/v1/templates` | app anahtarı | Hazır şablonlar ve değişkenleri |
+| GET | `/v1/templates` | app anahtarı | Hazır şablonlar (`type: builtin`) ve app'in kayıtlı şablonları (`type: custom`) |
+| POST | `/v1/templates` | app anahtarı | Şablon kaydet (Markdown veya HTML, `{{değişken}}`) |
+| GET/PATCH/DELETE | `/v1/templates/:name` | app anahtarı | Kayıtlı şablonu gör / değiştir / sil (ad veya id) |
+| POST | `/v1/templates/preview` | app anahtarı | Kaydedilmemiş içeriği dene |
 | POST | `/v1/templates/:name/preview` | app anahtarı | Şablonu dene `{ variables, language? }` → `{ subject, html, text }` |
 | POST | `/v1/magic-links` | app anahtarı | Kullanıcıya giriş linki yolla `{ email, redirect_url, from?, language?, expires_in_minutes?, metadata?, subject?, text?, html? }` |
 | POST | `/v1/magic-links/verify` | app anahtarı | Linkteki token'ı tek seferlik doğrula `{ token }` → `{ email, metadata }` |
@@ -182,12 +185,43 @@ kendi adresini ve şifresini seçip bir hesap açar. Kod yalnızca hash olarak s
 | `magic_link` | `link`, `expires_in_minutes?` |
 | `invite` | `code`, `signup_url?`, `inviter?` |
 | `notice` | `title`, `message`, `action_url?`, `action_label?` |
+| `welcome` | `name?`, `action_url?`, `action_label?` |
+| `subscribe_confirm` | `link`, `list?`, `expires_in_minutes?` (bülten çift onayı; izlenmez) |
+| `newsletter` | `title`, `intro?`, `items[]: { title, text?, url? }`, `action_url?`, `action_label?` |
+| `login_alert` | `time`, `ip?`, `location?`, `device?`, `action_url?` |
+| `receipt` | `order_id`, `items[]: { name, quantity?, amount }`, `total`, `date?`, `action_url?` |
 
 Dil `tr` (varsayılan) veya `en`. Konu şablondan gelir, istekte `subject` verilirse o kullanılır. Başlıkta
 app'in adı görünür. Değişkenler HTML'de kaçışlanır, linkler yalnızca http(s) olabilir. Magic link
 maili `magic_link` şablonunu kullanır; `POST /v1/invites` içinde
 `send: { email, signup_url?, inviter?, language?, from? }` verilirse kod `invite` şablonuyla mail
 atılır (gönderilemezse davet kaydedilmez). Bu iki mail sır taşıdığı için Sent klasörüne kopyalanmaz.
+
+### Kayıtlı şablonlar (app'in kendi şablonları)
+
+App kendi şablonlarını saklayıp gönderirken hazır şablonlar gibi adıyla (veya id'siyle) kullanır:
+
+```json
+POST /v1/templates
+{
+  "name": "kargo-yolda",
+  "language": "tr",
+  "languages": {
+    "tr": { "subject": "Siparişin yolda, {{ad|dostum}}", "markdown": "Takip kodu: **{{kod}}**\n\n[Kargoyu izle]({{url}})" },
+    "en": { "subject": "Your order shipped, {{ad|friend}}", "markdown": "Tracking: **{{kod}}**\n\n[Track it]({{url}})" }
+  }
+}
+```
+
+- İçerik dil başına `markdown` (hazır yerleşime konur, mail istemcileri için satır içi stillerle) veya
+  ham `html`; `text` verilmezse içerikten üretilir. Tek dilli şablonda `subject` + `markdown`/`html`
+  doğrudan verilebilir, `language` altında saklanır (varsayılan DEFAULT_LANGUAGE).
+- `{{değişken}}` gönderimde doldurulur, HTML'de kaçışlanır; Markdown'a veya linke dönüşemez.
+  `{{değişken|yedek}}` değişken yoksa yedeği yazar. `{{app_name}}` her zaman var. Eksik zorunlu
+  değişken `400`/`422` döner.
+- Ad küçük harf, rakam, `-`, `_` (en fazla 64), app içinde tekil, hazır şablon adı olamaz. App başına
+  en fazla 200 şablon. Hazır şablonlar değiştirilemez (`422 builtin_template`).
+- Kayıtlı şablonlarda TTL ve izleme ayarı uygulanmaz; istekteki `ttl`/`tracking` geçerlidir.
 
 ### Magic link (uygulamaların kullanıcıları için)
 
@@ -488,7 +522,7 @@ HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları
 | --- | --- | --- |
 | `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
 | `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
-| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler |
+| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler, kişiler, konular, segmentler, bültenler (`send_broadcast` yıkıcı işaretli) |
 
 Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
 araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,
@@ -540,6 +574,151 @@ Davet düzenlenince tavanın üstündeki uygulama değerleri tavana çekilir. Da
 edilir ya da süresi dolarsa (10 dakikada bir kontrol) uygulamaları askıya alınır (anahtarlar 403,
 gönderim durur, veri kalır) ve misafir oturumu biter. Davet yeniden açılınca yalnız davet yüzünden
 askıya alınan uygulamalar açılır.
+
+## Kişiler, konular ve bültenler (`audiences`)
+
+`audiences` özelliği: admin'in uygulamalarında açık, misafir davetiyle açılan uygulamalarda kapalı
+(davette izin verilirse açılabilir).
+
+### Kişiler
+
+| Metot | Yol | Açıklama |
+|---|---|---|
+| GET | `/v1/contacts` | Liste (`limit`, `cursor`, `status`, `search`), en yeni önce |
+| POST | `/v1/contacts` | Kişi ekle `{ email, first_name?, last_name?, language?, properties?, unsubscribed? }` |
+| GET/PATCH/DELETE | `/v1/contacts/:id_veya_email` | Gör / değiştir / sil |
+| POST | `/v1/contacts/import` | JSON `{ contacts: [...] }` veya CSV (`Content-Type: text/csv`), en fazla 10.000 satır |
+| GET | `/v1/contacts/export?format=csv\|json` | Tüm kişiler |
+
+- Adres küçük harfe çevrilir, app içinde tekildir. `properties` en fazla 50 değer (metin, sayı,
+  doğru/yanlış); adları harf, rakam ve `_` olur, şablonlarda `{{plan}}` gibi kullanılır. PATCH'te
+  birleştirilir, `null` değer siler. App başına en fazla 100.000 kişi.
+- Durum: `subscribed`, `unsubscribed` (tüm bültenlerden çıktı), `bounced`, `complained`. App'in
+  suppression listesine düşen adres (hard/soft bounce, şikayet, tek tık çıkış) otomatik işaretlenir;
+  listede olan adres eklenince de. `unsubscribed: false` yalnız çıkmış kişiyi geri alır; bounce ya
+  da şikayet olmuş kişi `422 contact_suppressed` döner.
+- CSV: başlık satırı şart, `email` sütunu zorunlu; `first_name`, `last_name`, `language`,
+  `unsubscribed` (`true`/`1`/`yes`/`evet`) bilinen sütunlar, gerisi özellik olur. Ayraç `,` ya da
+  `;` (Excel). Var olan adres `on_conflict=update` (varsayılan, özellikler birleşir) ile
+  güncellenir, `skip` ile atlanır. İçe aktarma kimseyi yeniden abone yapmaz. Hatalı satırlar
+  `errors` içinde satır numarasıyla döner, gerisi eklenir.
+- Dışa aktarılan CSV'de formül gibi başlayan değerlerin başına `'` eklenir.
+
+### Konular (topics)
+
+Alıcının seçtiği abonelik tercihleri ("Haftalık bülten", "Ürün duyuruları"). `/v1/topics` CRUD
+(`{ name, description?, default_subscription: opt_in|opt_out, visible }`, app başına en fazla 50).
+`opt_in`: kişi çıkana kadar alır; `opt_out`: yalnız katılanlar alır. `visible: false` olan konu
+tercih merkezinde görünmez. Kişinin tercihleri: `GET /v1/contacts/:ref/topics` (her konu ve
+`subscribed`), `PATCH /v1/contacts/:ref/topics { topics: [{ id, subscribed }] }`.
+
+### Segmentler
+
+Bültenin kime gideceği. `/v1/segments` CRUD (`{ name, description?, filter? }`, app başına en fazla
+100). Üyeler: elle eklenenler (`POST /v1/segments/:id/contacts { contacts: [id veya email] }`,
+`DELETE /v1/segments/:id/contacts/:ref`) artı filtre verilmişse ona uyan herkes. Liste:
+`GET /v1/segments/:id/contacts` (`status` ile süzülebilir); segmentlerde `contact_count` döner.
+
+```json
+{ "name": "TR pro", "filter": { "match": "all", "conditions": [
+  { "field": "properties.plan", "op": "eq", "value": "pro" },
+  { "field": "language", "op": "eq", "value": "tr" } ] } }
+```
+
+Alanlar: `email`, `first_name`, `last_name`, `language`, `status`, `source`, `created_at`,
+`properties.<ad>`. İşlemler: `eq`, `neq`, `contains`, `starts_with` (büyük/küçük harf duyarsız),
+`exists`, `not_exists`, `gt`, `gte`, `lt`, `lte` (değer sayıysa sayı olarak karşılaştırılır;
+`created_at` yalnız bunlarla ve tarihle). `match: any` koşullardan biri yeter demek. En fazla 20 koşul.
+
+### Kayıt formları ve çift onay
+
+`/v1/forms` CRUD (`{ name, title?, description?, topic_ids?, segment_id?, ask_name?, language?,
+redirect_url?, from?, enabled? }`, app başına en fazla 20). Yanıtta barındırılan sayfa `url`
+(`/s/<id>`) ve her siteye konabilen düz HTML `embed_html` döner.
+
+- Kayıt her zaman çift onaylıdır (B2): kişi `pending` olur (varsa mevcut kişi kullanılır),
+  `subscribe_confirm` şablonuyla onay linki gider (7 gün geçerli). Onay sayfası link tarayıcıları
+  onaylamasın diye buton ister (POST). Onaylayınca kişi `subscribed` olur, seçilen konulara
+  (formda birden çok konu varsa ziyaretçi seçer) ve segmente katılır, `redirect_url` varsa
+  `?status=confirmed` ile oraya gider.
+- Form gönderimi form-encoded veya JSON olabilir (CORS açık). Gizli `website` alanı doluysa bot
+  sayılır, başarılı gibi yanıtlanır. Adres bilinse de bilinmese de aynı yanıt döner. İstemci başına
+  10 dakikada 20 gönderim, adres başına günde 3 onay maili.
+- API ile eklemede çift onay seçmelidir: `POST /v1/contacts { email, double_opt_in: true, topics?,
+  segments?, redirect_url? }` → `pending` + `confirmation_email_id`. `double_opt_in` olmadan
+  `topics`/`segments` hemen uygulanır.
+
+### Bültenler (broadcasts)
+
+`/v1/broadcasts`: taslak oluştur (`{ name, from, reply_to?, subject?, preview_text?, markdown | html
+| template, text?, segment_id?, topic_id?, tracking? }`), `PATCH` (taslak veya zamanlanmışken),
+`DELETE` (gönderilmiyorken), `POST /:id/preview { email? }`, `POST /:id/test { to }` (en fazla 5
+adres, konu `[Test]` ile), `POST /:id/send { scheduled_at? }`, `POST /:id/cancel`. Tekil yanıtta
+`recipients: { pending, sent, skipped, failed }` sayıları döner.
+
+- İçerik Markdown (hazır yerleşim, B5), ham HTML ya da kayıtlı şablon. Kişiye özel değişkenler:
+  `{{email}}`, `{{first_name}}`, `{{last_name}}`, `{{properties.plan}}` (ya da `{{plan}}`),
+  `{{unsubscribe_url}}`, `{{preferences_url}}`, `{{app_name}}`; olmayan değer boş ya da
+  `{{ad|yedek}}` yazar. Kayıtlı şablonda kişinin diline göre TR/EN seçilir.
+- Gönderim anında hedef kitle sabitlenir: segmentteki (segment yoksa tüm) `subscribed` kişilerden
+  konuyu alanlar. Motor her 15 saniyede bir partiler halinde, her kişiye ayrı mail kuyruğa
+  koyar; kuyrukta düşük önceliklidir (transactional önce gider) ve app'in günlük limitinin
+  `broadcast_share` yüzdesini (varsayılan %50, admin/konsoldan app başına ayarlanır, B6) aşmaz.
+  Arada çıkan kişi atlanır.
+- Her mailin altında "Abonelikten çık · Tercihleri yönet" linkleri ve `List-Unsubscribe` +
+  `List-Unsubscribe-Post` başlıkları vardır; konu verilmişse yalnız o konudan, yoksa tüm
+  bültenlerden çıkarır (B3).
+- İptal edilince sıradaki alıcılar atlanır, kuyruğa girmiş mailler yine teslim edilir.
+- İstatistik: tekil yanıtta ayrıca `engagement: { delivered, bounced, complained, opened, clicked,
+  unsubscribed }` döner (her sayı, o olayı en az bir kez yaşamış alıcı maili). Çıkış linki bülten
+  kimliğini (`b=`) taşır; çıkış o mailin `unsubscribed` olayı olarak yazılır.
+
+### Panel
+
+Uygulama sayfasındaki "Kişiler ve bültenler" linki (konsol ve admin) sekmeleri açar: kişiler
+(sayılar, ekleme, çift onay, CSV içe/dışa aktarma, arama, çıkarma/silme), konular, segmentler
+(koşul oluşturucu), kayıt formları (link ve gömme HTML), bültenler (editör, kişi olarak önizleme,
+test, şimdi/zamanlı gönderim, iptal, istatistik) ve şablonlar (TR/EN editör, önizleme; hazır
+şablonlar salt okunur). Bültenlerin günlük limitteki payı uygulama sayfasından ayarlanır. Mail
+önizlemesi `/console/preview` çerçevesinde, kendi CSP'si ve `sandbox` ile gösterilir; mailin
+içindeki script'ler çalışmaz.
+
+### React ve diğer framework'ler
+
+SDK `emails.send`, `batch.send`, `broadcasts.create/update` ve `templates.create/update/push` içinde
+`react: <Bileşen />` alır. Bileşen uygulamanın kendi sürecinde `react-dom/server` ile HTML'e
+çevrilir (düz metin de üretilir); sunucu yalnız HTML alır, kod çalıştırmaz, dış servis yoktur.
+`react`/`react-dom` isteğe bağlı peer bağımlılıktır. Şablon ve bültenlerde yer tutucu için
+`v('first_name', 'yedek')` → `{{first_name|yedek}}`. `templates.push` yoksa oluşturur, varsa
+içeriği değiştirir (deploy betiğinde kullanılabilir). Vue, Svelte, Solid, Astro, Angular için
+kendi sunucu render'ıyla `html` üretilir: [email-frameworks.md](../email-frameworks.md).
+
+### İstatistik ve webhook'lar
+
+`GET /v1/contacts/stats`: duruma göre kişi sayıları (`total`, `subscribed`, `pending`,
+`unsubscribed`, `bounced`, `complained`) ve son 30 günde eklenen / çıkan kişi sayısı.
+
+Webhook olayları (gövde her zaman `{ type, created_at, data }`):
+
+| Olay | Ne zaman | `data` |
+|---|---|---|
+| `contact.created` | API, form veya içe aktarma yeni kişi ekledi | kişi |
+| `contact.updated` | Kişi API'den ya da tercih merkezinden değişti (içe aktarma güncellemeleri sessiz) | kişi |
+| `contact.deleted` | Kişi silindi | silinmeden önceki kişi |
+| `contact.subscribed` | Çift onay verildi, yeniden abone olundu ya da bir konuya katılındı | kişi + `scope` (`all`/`topic`), `topics` |
+| `contact.unsubscribed` | Tüm bültenlerden ya da bir konudan çıkıldı | kişi + `scope`, `topics`, bülten linkinden geldiyse `broadcast_id` |
+| `broadcast.sent` | Bülten bitti | bülten, `recipients` ve `engagement` ile |
+
+Geri dönme/şikâyet yüzünden kişinin durumu değişirse `email.bounced` / `email.complained` gider,
+ayrı `contact.*` olayı gitmez.
+
+### Tercih merkezi ve çıkış
+
+`/p/<token>` sayfası kişinin görünür konularını gösterir; seçimleri kaydeder, "hepsinden çık"
+(kişi `unsubscribed` olur, transactional mailler etkilenmez, B3) ve "yeniden abone ol" sunar.
+`/p/<token>/unsubscribe?topic=<id>&b=<bülten>` tek tık çıkış adresidir (RFC 8058 `List-Unsubscribe-Post`
+ile POST); `topic` varsa yalnız o konudan, yoksa tüm bültenlerden çıkarır. Linkler imzalıdır
+(ADMIN_TOKEN'dan türetilen anahtar), tablo tutulmaz. Bültenler bu linkleri her mailin altına koyar.
 
 ## Mail özellikleri (Aralık 2026)
 
@@ -684,4 +863,4 @@ SDK (`sdk/`) ise [MIT](../../sdk/LICENSE) lisanslıdır; SDK'yı kullanan uygula
 
 AGPL'in 13. maddesi gereği, servisi değiştirip ağ üzerinden başkalarına sunuyorsanız
 kullanıcılarına değiştirilmiş sürümün kaynak koduna erişim imkânı vermeniz gerekir.
-Bu servisin kaynak kodu: <https://github.com/batuyilmazer/birapizza-mail>
+Bu servisin kaynak kodu: <https://github.com/batuyilmazer/biramail>

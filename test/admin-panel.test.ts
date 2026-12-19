@@ -35,6 +35,17 @@ describe('admin panel', () => {
     expect(PANEL_JS).toContain("BASE + '/apps/'")
   })
 
+  it('serves the mail preview frame with its own CSP', async () => {
+    const res = await t.app.request('/console/preview')
+    expect(res.status).toBe(200)
+    const csp = res.headers.get('content-security-policy') ?? ''
+    expect(csp).toContain("script-src 'self'")
+    expect(csp).toContain("frame-ancestors 'self'")
+    expect(await res.text()).toContain('/console/preview.js')
+    expect((await t.app.request('/console/preview.js')).status).toBe(200)
+    expect(PANEL_JS).toContain("sandbox: 'allow-scripts'")
+  })
+
   it('redirects to login without a session and serves the login page with a CSP', async () => {
     const root = await t.app.request('/')
     expect(root.status).toBe(302)
