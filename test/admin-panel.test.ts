@@ -167,6 +167,11 @@ describe('admin overview API', () => {
     expect(events.map((e) => e.type)).toContain('canceled')
   })
 
+  it('has no alert channel to test without an alerter', async () => {
+    expect(await (await t.admin('GET', '/admin/alerts')).json()).toEqual({ channels: [] })
+    expect((await t.admin('POST', '/admin/alerts/test')).status).toBe(409)
+  })
+
   it('reports blocklist monitoring as off without a monitor', async () => {
     const b = await (await t.admin('GET', '/admin/blocklists')).json()
     expect(b).toEqual({ enabled: false, status: null })

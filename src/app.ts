@@ -3,10 +3,13 @@ import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { AdminSessions, GuestSessions } from './admin/session.js'
+import type { Alerter } from './alerts/alerter.js'
 import { AudienceTokens } from './audiences/tokens.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
+import { t, tf } from './i18n/index.js'
 import { setBaseDomain } from './lib/base-domain.js'
+import { brandName } from './lib/brand.js'
 import { ApiError } from './lib/errors.js'
 import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import type { Logger } from './lib/logger.js'
@@ -106,6 +109,8 @@ export interface AppDeps {
   warmup?: WarmupService
   /** The delivery worker's throttle, for the panel's list of paused receivers. */
   throttle?: Throttle
+  /** Operator alerts, for the panel's test button (absent in tests that do not need it). */
+  alerter?: Alerter & { channels(): string[] }
   /** Blocklist monitor, for the panel's blocklist card (absent without OUTBOUND_IPS). */
   blocklists?: { status(): BlocklistStatus | null }
   /** Background jobs created by the app; filled in by createApp (index.ts starts them, tests tick them). */
@@ -129,6 +134,7 @@ export function createApp({
   warmup: warmupDep,
   throttle,
   blocklists,
+  alerter,
 }: AppDeps) {
   setBaseDomain(config.MAIL_BASE_DOMAIN)
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
@@ -376,6 +382,18 @@ export function createApp({
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin/warmup', adminWarmupRoutes(warmup, throttle))
+  app.get('/admin/alerts', (c) => c.json({ channels: alerter?.channels() ?? [] }))
+  app.post('/admin/alerts/test', async (c) => {
+    if (!alerter || alerter.channels().length === 0) {
+      throw new ApiError(409, 'no_alert_channel', 'No alert channel is configured')
+    }
+    await alerter.send({
+      title: tf('Test alert from {brand}', { brand: brandName() }),
+      message: t('Alerts reach this chat. Nothing is wrong.'),
+      priority: 'low',
+    })
+    return c.json({ sent: true, channels: alerter.channels() })
+  })
   app.route('/admin/reports', adminReportRoutes(new ReportService(db)))
   app.route('/admin', adminOverviewRoutes(db, blocklists))
 

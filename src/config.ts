@@ -125,6 +125,13 @@ const ConfigSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   /** ntfy server and topic for operator alerts. Unset: alerts are only logged. */
+  /** Telegram bot token (@BotFather) for operator alerts; goes with TELEGRAM_CHAT_ID. */
+  TELEGRAM_BOT_TOKEN: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.string().min(20).optional(),
+  ),
+  /** Chat id the alert bot posts to (your user id, or a group/channel id). */
+  TELEGRAM_CHAT_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   NTFY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
   NTFY_TOPIC: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   NTFY_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
@@ -211,6 +218,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(
       'Invalid configuration:\n  POP3_PORT/POP3S_PORT need SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE (passwords only over TLS)',
     )
+  }
+  if (Boolean(cfg.TELEGRAM_BOT_TOKEN) !== Boolean(cfg.TELEGRAM_CHAT_ID)) {
+    throw new Error('Invalid configuration:\n  TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID go together')
   }
   if (Boolean(cfg.NTFY_URL) !== Boolean(cfg.NTFY_TOPIC)) {
     throw new Error('Invalid configuration:\n  NTFY_URL and NTFY_TOPIC go together')

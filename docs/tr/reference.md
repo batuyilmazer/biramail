@@ -487,8 +487,13 @@ Tek gönderim IP'sinin karalisteye girmemesi için (Batu'nun kararları, 15 Aral
   (`BLOCKLIST_DOMAINS`, varsayılan `MAIL_BASE_DOMAIN`) sorgulanır. Listede çıkarsa acil uyarı gider.
   Spamhaus, Hetzner DNS'inden gelen anahtarsız sorguları reddettiği için DQS anahtarı gerekir.
 - **Günlük limit** alıcı sayısıyla ölçülür.
-- **Uyarılar:** `NTFY_URL` + `NTFY_TOPIC` (+ korumalı topic için `NTFY_TOKEN`) ile ntfy'a gider;
-  her zaman `alert` mesajıyla loglanır. Aynı uyarı en fazla saatte bir (bazıları 6 saatte bir) tekrarlanır.
+- **Uyarılar:** `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` ile Telegram'a (önerilen) ve/veya
+  `NTFY_URL` + `NTFY_TOPIC` (+ korumalı topic için `NTFY_TOKEN`) ile ntfy'a gider; her zaman `alert`
+  mesajıyla loglanır. Aynı uyarı en fazla saatte bir (bazıları 6 saatte bir) tekrarlanır. Düşük
+  öncelikli uyarılar Telegram'da sessiz gelir. Telegram kurulumu: @BotFather'da `/newbot` ile bot
+  açıp token'ı al, bota bir mesaj yaz, `https://api.telegram.org/bot<token>/getUpdates` çıktısındaki
+  `chat.id` değerini `TELEGRAM_CHAT_ID` yap. Panelin genel bakışındaki "Deneme uyarısı gönder"
+  düğmesi (`POST /admin/alerts/test`) kanalı dener.
 
 ### Abonelikten çıkma (List-Unsubscribe)
 
