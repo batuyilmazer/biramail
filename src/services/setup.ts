@@ -9,6 +9,7 @@ import {
   featurePatchSchema,
 } from '../lib/features.js'
 import { localPartSchema } from '../lib/local-part.js'
+import { publicUrlSchema } from '../lib/safe-http.js'
 import { appSlugSchema } from '../lib/slug.js'
 import { integrationGuide } from '../setup/guide.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
@@ -33,7 +34,7 @@ export const setupInputSchema = z.object({
   custom_domains: z.array(z.string().trim().toLowerCase().min(4).max(253)).max(5).optional(),
   webhook: z
     .object({
-      url: z.url({ protocol: /^https?$/ }).max(2000),
+      url: publicUrlSchema,
       events: z.array(z.enum(WEBHOOK_EVENTS)).min(1),
     })
     .optional(),

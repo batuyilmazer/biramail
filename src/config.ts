@@ -112,6 +112,15 @@ const ConfigSchema = z.object({
   /** Spamhaus Data Query Service key (free account). Unset: Spamhaus is not checked. */
   SPAMHAUS_DQS_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(8).optional()),
   BLOCKLIST_CHECK_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+  /**
+   * Let webhooks call private, loopback and internal addresses. Off by default: with it on, any
+   * app can make the server send requests into its own network. Only for trusted single-owner
+   * setups whose receivers run on the same host or LAN.
+   */
+  WEBHOOK_ALLOW_PRIVATE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   /** ntfy server and topic for operator alerts. Unset: alerts are only logged. */
   NTFY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
   NTFY_TOPIC: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),

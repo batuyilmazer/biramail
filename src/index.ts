@@ -17,6 +17,7 @@ import { setBaseDomain } from './lib/base-domain.js'
 import { setBrandName } from './lib/brand.js'
 import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
+import { setAllowPrivateTargets } from './lib/safe-http.js'
 import { TlsFiles, waitForFiles } from './lib/tls-files.js'
 import { LogSink, teeLogger } from './logs/sink.js'
 import { BlocklistMonitor } from './outbound/blocklist.js'
@@ -43,6 +44,7 @@ import { WebhookDispatcher } from './webhooks/dispatcher.js'
 import { recordReceived } from './webhooks/events.js'
 
 const config = loadConfig()
+setAllowPrivateTargets(config.WEBHOOK_ALLOW_PRIVATE)
 const stdoutLogger = createLogger(config.LOG_LEVEL)
 const { db, listen, close } = createDb(config.DATABASE_URL)
 const blobs = new FsBlobStore(config.BLOB_DIR)

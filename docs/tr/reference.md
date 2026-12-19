@@ -253,6 +253,11 @@ secret'tır.
 2xx dışındaki yanıtlar ve 10 saniyelik zaman aşımı yeniden denenir (5 sn, 30 sn, 2 dk, 10 dk, 30 dk,
 1 sa, 2 sa, 4 sa, 8 sa); sonra gönderim `failed` olur. Yönlendirmeler izlenmez.
 
+Webhook adresi herkese açık bir adres olmalıdır: `localhost`, `.local`/`.internal` adları, noktasız
+adlar (Docker servisleri) ve özel/loopback/link-local/CGNAT IP'ler kayıtta 422 ile reddedilir. Gönderim
+anında ad yeniden çözülür ve yalnız kontrol edilen IP'ye bağlanılır (DNS rebinding); iç adrese çıkan
+gönderim yeniden denenmeden `failed` olur. Sunucu sahibi `WEBHOOK_ALLOW_PRIVATE=true` ile bunu kapatabilir.
+
 ## SDK
 
 `sdk/` altında TypeScript istemcisi (`biramail`): gönderme, batch, durum, hesaplar,
