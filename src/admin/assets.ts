@@ -57,6 +57,7 @@ export const panelHtml = () => `<!doctype html>
     <a href="#/outbound" data-admin>${t('Outbound queue')}</a>
     <a href="#/suppressions" data-admin>${t('Suppression list')}</a>
     <a href="#/warmup" data-admin>${t('IP warm-up')}</a>
+    <a href="#/reports" data-admin>${t('Reports')}</a>
     <a href="#/passes" data-admin>${t('Developer invites')}</a>
     <a href="#/logs">${t('Logs')}</a>
     <a href="#/mcp">MCP</a>
@@ -931,6 +932,69 @@ async function pageWebhook(appId, whId) {
   )
 }
 
+// ---------------------------------------------------------------- DMARC and TLS reports
+
+const resultBadge = (v) => badge(v, v === 'pass' ? 's-delivered' : 's-bounced')
+
+async function pageReports(params) {
+  const f = { days: params.get('days') || '30', domain: params.get('domain') || '' }
+  const go = () => { location.hash = '#/reports' + qs(f) }
+  const [d, tls] = await Promise.all([
+    api('GET', '/reports/dmarc' + qs(f)),
+    api('GET', '/reports/tls' + qs({ days: f.days })),
+  ])
+  const days = h('select', { onchange: (e) => { f.days = e.target.value; go() } },
+    ['7', '30', '90', '365'].map((v) => h('option', { value: v, selected: v === f.days }, v + t(' days'))))
+  const domain = h('select', { onchange: (e) => { f.domain = e.target.value; go() } },
+    h('option', { value: '' }, t('All')),
+    d.domains.map((x) => h('option', { value: x.domain, selected: x.domain === f.domain }, x.domain)))
+  const rate = (p, n) => (p + n ? ((p / (p + n)) * 100).toFixed(1) + '%' : '')
+  $main.replaceChildren(
+    h('h1', {}, t('Reports')),
+    h('form', { class: 'filters', onsubmit: (e) => e.preventDefault() },
+      h('label', {}, t('Period'), days), h('label', {}, t('Domain'), domain)),
+    h('h2', {}, 'DMARC'),
+    h('p', { class: 'muted' }, t('Aggregate reports that Gmail, Outlook, Yahoo and others send about mail from your domains. Add this to the DMARC record to receive them:'), ' ', h('code', {}, 'rua=' + (d.rua || ''))),
+    d.domains.length
+      ? table([t('Domain'), t('Reports'), t('Passed'), t('Failed'), t('Pass rate')], d.domains.map((x) =>
+        h('tr', {}, h('td', { class: 'mono' }, x.domain), h('td', {}, x.reports), h('td', {}, x.pass), h('td', {}, x.fail), h('td', {}, rate(x.pass, x.fail)))))
+      : h('p', { class: 'muted' }, t('No DMARC reports in this period.')),
+    d.sources.length ? h('h3', {}, t('Sending sources')) : '',
+    d.sources.length
+      ? table([t('Source IP'), t('From domain'), 'DKIM', 'SPF', t('Disposition'), t('Messages'), t('Reporters')], d.sources.map((x) =>
+        h('tr', {}, h('td', { class: 'mono' }, x.source_ip), h('td', { class: 'mono' }, x.header_from), h('td', {}, resultBadge(x.dkim)), h('td', {}, resultBadge(x.spf)),
+          h('td', {}, x.disposition), h('td', {}, x.count), h('td', { class: 'wrap' }, (x.reporters || []).join(', ')))))
+      : '',
+    d.reports.length ? h('h3', {}, t('Received reports')) : '',
+    d.reports.length
+      ? table([t('Period'), t('Reporter'), t('Domain'), t('Policy'), t('Passed'), t('Failed')], d.reports.map((r) =>
+        h('tr', { class: 'click', onclick: () => { location.hash = '#/reports/dmarc/' + r.id } },
+          h('td', {}, fmtTime(r.begin_at) + ' – ' + fmtTime(r.end_at)), h('td', {}, r.organization), h('td', { class: 'mono' }, r.domain),
+          h('td', {}, 'p=' + (r.policy.p || '')), h('td', {}, r.pass), h('td', {}, r.fail))))
+      : '',
+    h('h2', {}, t('TLS reports')),
+    tls.reports.length
+      ? table([t('Received'), t('Reporter'), t('Period'), t('Successful sessions'), t('Failed sessions'), t('Via'), t('Failures')], tls.reports.map((r) =>
+        h('tr', {}, h('td', {}, fmtTime(r.receivedAt)), h('td', {}, r.organization), h('td', {}, fmtTime(r.beginAt) + ' – ' + fmtTime(r.endAt)),
+          h('td', {}, r.successCount), h('td', {}, r.failureCount ? badge(String(r.failureCount), 's-bounced') : '0'), h('td', {}, r.via),
+          h('td', { class: 'mono wrap' }, r.policies.flatMap((p) => (p.failures || []).map((x) => x.type + (x.mx ? ' @' + x.mx : '') + ' ×' + x.count)).join(', ')))))
+      : h('p', { class: 'muted' }, t('No TLS reports in this period.')),
+  )
+}
+
+async function pageDmarcReport(id) {
+  const { report: r } = await api('GET', '/reports/dmarc/' + id)
+  $main.replaceChildren(
+    h('p', {}, h('a', { href: '#/reports' }, '← ' + t('Reports'))),
+    h('h1', {}, r.organization + ' · ' + r.domain),
+    h('p', { class: 'muted' }, fmtTime(r.beginAt) + ' – ' + fmtTime(r.endAt) + ' · ' + t('Report ID: ') + r.reportId),
+    h('p', { class: 'mono' }, Object.entries(r.policy).map(([k, v]) => k + '=' + v).join('; ')),
+    table([t('Source IP'), t('From domain'), 'DKIM', 'SPF', t('Disposition'), t('Messages')], r.records.map((x) =>
+      h('tr', {}, h('td', { class: 'mono' }, x.sourceIp), h('td', { class: 'mono' }, x.headerFrom), h('td', {}, resultBadge(x.dkim)),
+        h('td', {}, resultBadge(x.spf)), h('td', {}, x.disposition), h('td', {}, x.count)))),
+  )
+}
+
 // ---------------------------------------------------------------- setup wizard
 
 const WIZARD_STEPS = [t('App'), t('Addresses and domains'), t('Limits and features'), 'Webhook', t('Summary')]
@@ -1246,7 +1310,7 @@ async function route() {
     a.classList.toggle('active', target === (parts[0] || ''))
   }
   $main.replaceChildren(h('p', { class: 'muted' }, t('Loading…')))
-  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes', 'warmup']
+  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes', 'warmup', 'reports']
   if (!isAdmin() && adminOnly.includes(parts[0] || '') && !(parts[0] === 'apps')) { location.hash = '#/apps'; return }
   try {
     if (parts[0] === 'mcp') await pageMcp()
@@ -1266,6 +1330,8 @@ async function route() {
     else if (parts[0] === 'outbound') await pageOutbound(params)
     else if (parts[0] === 'suppressions') await pageSuppressions(params)
     else if (parts[0] === 'warmup') await pageWarmup()
+    else if (parts[0] === 'reports' && parts[1] === 'dmarc' && parts[2]) await pageDmarcReport(parts[2])
+    else if (parts[0] === 'reports') await pageReports(params)
     else if (parts[0] === 'logs') await pageLogs(params)
     else await pageOverview()
   } catch (err) {

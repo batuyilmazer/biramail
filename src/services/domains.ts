@@ -12,6 +12,7 @@ import {
 import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
 import { ApiError, conflict, notFound } from '../lib/errors.js'
+import { DMARC_REPORT_LOCAL_PART } from '../lib/local-part.js'
 import { splitPlus } from '../lib/plus.js'
 import { dkimTxt, ensureDkimKey } from '../outbound/dkim.js'
 
@@ -252,7 +253,11 @@ export class DomainService {
       { type: 'MX', name: d.domain, value: this.opts.mxHost, priority: 10 },
       { type: 'TXT', name: d.domain, value: `v=spf1 a:${this.opts.mxHost} ~all` },
       { type: 'TXT', name: `${key.selector}._domainkey.${d.domain}`, value: dkimTxt(key) },
-      { type: 'TXT', name: `_dmarc.${d.domain}`, value: 'v=DMARC1; p=none; adkim=s; aspf=r' },
+      {
+        type: 'TXT',
+        name: `_dmarc.${d.domain}`,
+        value: `v=DMARC1; p=none; adkim=s; aspf=r; rua=mailto:${DMARC_REPORT_LOCAL_PART}@${this.opts.mailBaseDomain}`,
+      },
       ...clientRecords(d.domain, {
         clientHost: this.opts.clientHost ?? this.opts.mxHost,
         apiHost: this.opts.apiHost,
