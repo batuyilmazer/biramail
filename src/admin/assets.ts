@@ -253,6 +253,7 @@ const FEATURE_LABELS = {
   webhooks: 'Webhooks',
   custom_domains: t('Custom domains'),
   catch_all: 'Catch-all',
+  audiences: t('Contacts and broadcasts'),
 }
 
 /** The guest's pass limits, shown on their screens. */

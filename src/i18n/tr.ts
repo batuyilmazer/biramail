@@ -119,6 +119,7 @@ export const TR: Record<string, string> = {
   Created: 'Oluşturma',
   'Created ': 'Oluşturma ',
   'Custom domains': 'Özel alan adları',
+  'Contacts and broadcasts': 'Kişiler ve bültenler',
   'Daily limit': 'Günlük limit',
   'Daily limit cap': 'Günlük limit tavanı',
   'daily limit cap ': 'günlük limit tavanı ',
