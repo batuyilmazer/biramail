@@ -31,6 +31,7 @@ import { DeliveryWorker } from './outbound/worker.js'
 import { createPop3Server } from './pop3/server.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
+import { MaintenanceService } from './services/maintenance.js'
 import { MessageStore } from './services/messages.js'
 import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
@@ -318,12 +319,23 @@ const sweepPasses = () =>
     .then(() => oauthSweep.sweep())
     .catch((err) => logger.error('oauth sweep failed', { error: String(err) }))
 void sweepPasses()
+
+const maintenance = config.MAINTENANCE
+  ? new MaintenanceService(db, blobs, {
+      changeRetentionDays: config.CHANGE_LOG_RETENTION_DAYS,
+      uploadRetentionHours: config.JMAP_UPLOAD_RETENTION_HOURS,
+      blobGraceHours: config.BLOB_GC_GRACE_HOURS,
+      logger,
+    })
+  : null
+maintenance?.start()
 const passTimer = setInterval(sweepPasses, 10 * 60_000)
 passTimer.unref()
 
 const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   clearInterval(passTimer)
+  maintenance?.stop()
   tlsFiles?.stop()
   smtp?.close(() => {})
   for (const s of submissionServers) s.close(() => {})

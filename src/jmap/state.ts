@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, sql } from 'drizzle-orm'
-import { jmapChanges } from '../db/schema.js'
+import { jmapChangeFloors, jmapChanges } from '../db/schema.js'
 import { accountOf, uint } from './args.js'
 import { invalidArguments, MethodError } from './errors.js'
 import type { JmapContext } from './types.js'
@@ -49,6 +49,14 @@ export async function changesSince(
   const current = Number(await currentState(ctx, type))
   if (Number(since) > current)
     throw new MethodError('cannotCalculateChanges', 'State is newer than ours')
+  // Maintenance pruned the change log up to the floor: older states cannot be answered.
+  const [floor] = await ctx.db
+    .select({ modseq: jmapChangeFloors.modseq })
+    .from(jmapChangeFloors)
+    .where(and(eq(jmapChangeFloors.accountId, ctx.account.id), eq(jmapChangeFloors.type, type)))
+  if (floor && Number(since) < floor.modseq) {
+    throw new MethodError('cannotCalculateChanges', 'State is too old')
+  }
 
   // Read a bounded batch and stop before the object that would pass the limit.
   const rows = await ctx.db
