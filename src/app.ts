@@ -31,6 +31,7 @@ import { v1AccountSettingsRoutes } from './routes/v1/account-settings.js'
 import { v1AccountRoutes } from './routes/v1/accounts.js'
 import { v1AddressRoutes } from './routes/v1/addresses.js'
 import { v1AppRoutes } from './routes/v1/app.js'
+import { v1SegmentRoutes, v1TopicRoutes } from './routes/v1/audiences.js'
 import { v1CatchAllRoutes } from './routes/v1/catch-all.js'
 import { v1ContactRoutes } from './routes/v1/contacts.js'
 import { v1DomainRoutes } from './routes/v1/domains.js'
@@ -42,6 +43,7 @@ import { v1TemplateRoutes } from './routes/v1/templates.js'
 import { v1WebhookRoutes } from './routes/v1/webhooks.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
+import { AudienceService } from './services/audiences.js'
 import { BaseAddressService } from './services/base-addresses.js'
 import { CatchAllService } from './services/catch-all.js'
 import { ContactService } from './services/contacts.js'
@@ -169,7 +171,11 @@ export function createApp({
   const catchAllRoutes = v1CatchAllRoutes(new CatchAllService(db))
   const templates = new TemplateService(db)
   const templateRoutes = v1TemplateRoutes(templates)
-  const contactRoutes = v1ContactRoutes(new ContactService(db))
+  const contactService = new ContactService(db)
+  const audiences = new AudienceService(db)
+  const contactRoutes = v1ContactRoutes(contactService, audiences)
+  const topicRoutes = v1TopicRoutes(audiences)
+  const segmentRoutes = v1SegmentRoutes(audiences, contactService)
   const setup = new SetupService({
     apps,
     domains,
@@ -265,6 +271,8 @@ export function createApp({
         ['/catch-all', catchAllRoutes],
         ['/templates', templateRoutes],
         ['/contacts', contactRoutes],
+        ['/topics', topicRoutes],
+        ['/segments', segmentRoutes],
       ],
     }),
   )
@@ -300,6 +308,8 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/catch-all', catchAllRoutes)
   app.route('/admin/apps/:appId/v1/templates', templateRoutes)
   app.route('/admin/apps/:appId/v1/contacts', contactRoutes)
+  app.route('/admin/apps/:appId/v1/topics', topicRoutes)
+  app.route('/admin/apps/:appId/v1/segments', segmentRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -350,6 +360,8 @@ export function createApp({
   app.route('/v1/invites', v1InviteRoutes(invites))
   app.route('/v1/templates', templateRoutes)
   app.route('/v1/contacts', contactRoutes)
+  app.route('/v1/topics', topicRoutes)
+  app.route('/v1/segments', segmentRoutes)
   app.route('/v1/domains', domainRoutes)
   app.route('/v1/magic-links', v1MagicLinkRoutes(magicLinks))
   app.route('/v1/webhooks', webhookRoutes)
