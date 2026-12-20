@@ -35,7 +35,53 @@ curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.
 - **Admin console** at `/console`: apps, accounts, domains, webhooks, logs, outbound queue and
   developer passes for friends who build on your server.
 - **MCP server** at `/mcp`, with OAuth, so AI assistants can set up apps and send mail.
+- **Newsletters.** Contacts, segments, topics and broadcasts in Resend's model, plus stored
+  templates ([docs/newsletters.md](docs/newsletters.md)).
 - **English and Turkish** UI and templates (`DEFAULT_LANGUAGE`).
+
+## How it compares
+
+biramail sits between two kinds of product: self-hosted mail servers (mailboxes for people) and
+developer email APIs (sending for apps). This table is our honest reading of each project's own
+docs as of December 2026. Prices are from each vendor's pricing page. If something here is wrong or out of date, please
+open an issue.
+
+| | biramail | [Stalwart](https://stalw.art) | [Mailcow](https://mailcow.email) | [Postal](https://github.com/postalserver/postal) | [Resend](https://resend.com) |
+| --- | --- | --- | --- | --- | --- |
+| Self-hosted | ✅ | ✅ | ✅ | ✅ | ❌ (their cloud) |
+| Price | ✅ (free) | ✅ (free Community edition; Enterprise is paid per mailbox) | ✅ (free; paid support optional) | ✅ (free) | ❌ (paid; free tier 3,000 mails a month and 100 a day, Pro from $20 a month, newsletters from $40 a month) |
+| Mailboxes over IMAP / POP3 | ✅ | ✅ | ✅ | ❌ | ❌ |
+| JMAP | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Calendars and contacts (CalDAV / CardDAV) | ❌ | ✅ | ✅ (SOGo) | ❌ | ❌ |
+| Exchange / ActiveSync clients | ❌ | ✅ | ✅ (ActiveSync via SOGo) | ❌ | ❌ |
+| Sieve filters | ❌ (JSON rules instead) | ✅ | ✅ | ❌ | ❌ |
+| Plus addressing, catch-all and forwarding | ✅ (forwarding with SRS and ARC) | ✅ | ✅ | ✅ (routes to addresses, HTTP or SMTP) | ❌ (inbound webhook only; forwarding is your code) |
+| Auto-reply (vacation messages) | ✅ (JMAP VacationResponse and rules) | ✅ (Sieve) | ✅ (SOGo / Sieve) | ❌ | ❌ |
+| HTTP send API for apps | ✅ (Resend-compatible, batch, scheduled send and cancel, delivery TTL) | ❌ (SMTP and JMAP) | ❌ (SMTP) | ✅ (its own API) | ✅ |
+| Delivery webhooks (delivered, bounce, complaint) | ✅ (signed) | ✅ (event webhooks) | ❌ | ✅ | ✅ |
+| Open and click tracking | ✅ | ❌ | ❌ | ✅ | ✅ |
+| Inbound mail to your app (webhook) | ✅ | ✅ (via MTA hooks) | ❌ | ✅ | ✅ |
+| Magic links and invite codes for your apps' users | ✅ (one call mails a single-use link, one call verifies it) | ❌ | ❌ | ❌ | ❌ |
+| Email templates | ✅ (ready-made verification code, magic link and notice, plus stored templates) | ❌ | ❌ | ❌ | ✅ (stored templates) |
+| Newsletters / audiences | ✅ | ❌ | ❌ | ❌ | ✅ |
+| Isolated tenants with their own API keys | ✅ (apps) | ✅ (Enterprise only) | ❌ (domains, no API tenants) | ✅ (organizations) | ✅ (teams, domain-scoped keys) |
+| Permissions for other developers | ✅ (developer passes: friends sign in, set up their own apps in a wizard and get only the domains, features and limits you allow; revoking a pass pauses their apps) | ✅ (roles and permissions) | ✅ (domain admins) | ✅ (organization users) | ✅ (team members, sending-only API keys) |
+| MCP server for AI assistants | ✅ | ❌ | ❌ | ❌ | ✅ |
+| Spam filtering | ✅ (Rspamd) | ✅ (built-in statistical; AI in Enterprise) | ✅ (Rspamd) | ✅ (SpamAssassin, optional) | ✅ (managed) |
+| One-command install and setup checks | ✅ (installer, `biramail doctor` checks DNS, ports, TLS and blocklists and says how to fix them) | ✅ (install script, DNS records in the admin) | ✅ (install script, DNS check page) | ✅ (install script, DNS checks) | ✅ (nothing to install, domain DNS checks) |
+| Backups | ✅ (`biramail backup` and `restore`; encrypted off-site copies to Cloudflare R2) | ❌ (back up the storage backend yourself) | ✅ (backup script) | ❌ (back up the database yourself) | ✅ (managed) |
+| Operator alerts | ✅ (Telegram: blocklist hits, auto-paused apps, volume spikes, failed backups) | ✅ (Enterprise only: metric alerts by webhook or email) | ✅ (watchdog emails) | ❌ | ❌ |
+| Clustering / high availability | ❌ (one server) | ✅ | ❌ | ✅ (multiple workers) | ✅ (managed) |
+| Sending reputation handled for you | ❌ (your own IP; built-in warm-up, per-provider pacing and outbound spam guard) | ❌ (your own IP) | ❌ (your own IP) | ❌ (your own IP) | ✅ (shared IPs, dedicated IP $30 a month) |
+
+**Pick biramail** if you want one self-hosted install that gives your apps a Resend-style API
+and also gives people real mailboxes, on a domain you control.
+
+**Pick something else** if you need calendars and contacts, Outlook/Exchange support, Sieve or a
+cluster (Stalwart; Mailcow for a classic stack with webmail), if you only send from apps and
+want a battle-tested self-hosted sender (Postal), or if you would rather not run a mail server
+and manage IP reputation yourself (Resend, Postmark, Amazon SES). Self-hosted newsletters
+without the rest: [Listmonk](https://listmonk.app) on top of any SMTP server.
 
 ## Install
 
