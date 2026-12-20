@@ -91,9 +91,12 @@ const { id } = await res.json()
 
 ### Node.js (SDK)
 
-The TypeScript SDK lives in [`sdk/`](../sdk/README.md) (MIT licensed). It isn't published to npm
-yet: build it with `npm run build:sdk` and depend on the `sdk/` folder, or copy it into your
-project.
+The TypeScript SDK is on npm as [`biramail`](https://www.npmjs.com/package/biramail) (MIT
+licensed, source in [`sdk/`](../sdk/README.md)):
+
+```sh
+npm install biramail
+```
 
 ```ts
 import { Biramail } from 'biramail'

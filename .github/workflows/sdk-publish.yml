@@ -1,0 +1,54 @@
+name: Publish SDK
+
+# Publishes sdk/ to npm as `biramail` when a tag sdk-v<version> is pushed.
+# Uses npm trusted publishing (OIDC): no npm token is stored in the repository.
+# One-time setup on npmjs.com: package `biramail` > Settings > Trusted publisher >
+# GitHub Actions, repository batuyilmazer/biramail, workflow sdk-publish.yml.
+on:
+  push:
+    tags: ['sdk-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sdk-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@latest
+      - run: npm ci
+      - name: Check the tag matches sdk/package.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          want="${GITHUB_REF_NAME#sdk-v}"
+          have="$(node -p "require('./sdk/package.json').version")"
+          if [ "$want" != "$have" ]; then
+            echo "Tag says $want but sdk/package.json says $have" >&2
+            exit 1
+          fi
+      - run: npm run typecheck
+      - name: Skip if this version is already on npm
+        id: exists
+        working-directory: sdk
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          if npm view "biramail@$v" version >/dev/null 2>&1; then
+            echo "biramail@$v is already published" >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.exists.outputs.skip != 'true'
+        working-directory: sdk
+        run: npm publish --access public
