@@ -136,6 +136,7 @@ curl https://api.example.com/v1/emails \
 
 | Guide | |
 | --- | --- |
+| [Personal calendars and contacts](docs/dav.md) | CalDAV, CardDAV and API key permissions |
 | [Quickstart](docs/quickstart.md) | Create an app, send, check delivery, receive webhooks |
 | [Migrating from Resend](docs/migrating-from-resend.md) | Drop-in replacement: SDK, webhooks, differences |
 | [OpenAPI spec](docs/openapi.yaml) | Reference of the app API (`/v1`) and setup endpoints |

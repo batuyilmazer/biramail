@@ -59,3 +59,27 @@ provenance through npm trusted publishing (no token stored in the repository).
 ## License
 
 MIT, see [LICENSE](LICENSE). The service itself is AGPL-3.0-only.
+
+## Personal calendars and contacts
+
+Use a mail account ID and a key with `calendars.read` / `calendars.write` or
+`addressbooks.read` / `addressbooks.write`. Enable the feature on the app first.
+
+```ts
+const books = mail.addressBooks(accountId)
+const { data, error } = await books.put('default', 'ada.vcf',
+  'BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ada-1\r\nFN:Ada\r\nEND:VCARD\r\n',
+  { ifNoneMatch: '*' })
+if (data) {
+  await books.put('default', data.path, data.content.replace('FN:Ada', 'FN:Ada Lovelace'),
+    { ifMatch: data.etag })
+}
+const calendar = mail.calendars(accountId)
+const result = await calendar.items('default')
+```
+
+Both clients expose `list()`, `create(name)`, `rename(slug, name)`, `remove(slug)`,
+`items(slug)`, `get(slug, path)`, `put(slug, path, content, options?)` and
+`delete(slug, path, ifMatch?)`. Keep the original UID on update. Fetch again on HTTP 412
+and reconcile edits before retrying. Use `mail.accounts.update(accountId, { calendars: false })`
+to disable calendars for that account. The contacts switch works independently.

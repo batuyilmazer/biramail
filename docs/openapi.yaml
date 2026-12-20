@@ -549,6 +549,8 @@ paths:
               type: object
               minProperties: 1
               properties:
+                calendars: { type: boolean }
+                contacts: { type: boolean }
                 display_name: { type: [string, "null"], maxLength: 200 }
                 password: { type: string, minLength: 12 }
                 forwarding:
@@ -574,7 +576,7 @@ paths:
                   }
       responses:
         "200":
-          description: The updated account.
+          description: The updated account. Keys without accounts.read receive only the account ID.
           content:
             application/json:
               schema:
@@ -591,6 +593,137 @@ paths:
         "204": { description: Deleted. }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/accounts/{id}/{kind}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - {
+          name: kind,
+          in: path,
+          required: true,
+          schema: { type: string, enum: [calendars, contacts] },
+        }
+    get:
+      summary: List collections
+      tags: [DAV]
+      responses:
+        "200":
+          {
+            description: "JSON result. Objects include content (iCalendar or vCard), uid, path and etag.",
+          }
+        "403": { description: Missing permission or disabled feature }
+    post:
+      summary: Create a collection
+      tags: [DAV]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201": { description: Created }
+        "403": { description: Missing permission or disabled feature }
+  /v1/accounts/{id}/{kind}/{slug}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - {
+          name: kind,
+          in: path,
+          required: true,
+          schema: { type: string, enum: [calendars, contacts] },
+        }
+      - { name: slug, in: path, required: true, schema: { type: string } }
+    get:
+      summary: List item paths, UIDs and ETags
+      tags: [DAV]
+      responses:
+        "200":
+          {
+            description: "JSON result. Objects include content (iCalendar or vCard), uid, path and etag.",
+          }
+        "403": { description: Missing permission or disabled feature }
+    patch:
+      summary: Rename a collection
+      tags: [DAV]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          {
+            description: "JSON result. Objects include content (iCalendar or vCard), uid, path and etag.",
+          }
+        "403": { description: Missing permission or disabled feature }
+    delete:
+      summary: Delete a non-default collection
+      tags: [DAV]
+      responses:
+        "204": { description: Deleted }
+        "403": { description: Missing permission or disabled feature }
+  /v1/accounts/{id}/{kind}/{slug}/{path}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - {
+          name: kind,
+          in: path,
+          required: true,
+          schema: { type: string, enum: [calendars, contacts] },
+        }
+      - { name: slug, in: path, required: true, schema: { type: string } }
+      - { name: path, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Read an item
+      tags: [DAV]
+      responses:
+        "200":
+          {
+            description: "JSON result. Objects include content (iCalendar or vCard), uid, path and etag.",
+          }
+        "403": { description: Missing permission or disabled feature }
+    put:
+      summary: Create or replace an item
+      tags: [DAV]
+      parameters:
+        - { name: If-Match, in: header, schema: { type: string } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          text/calendar: { schema: { type: string } }
+          text/vcard: { schema: { type: string } }
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string }
+      responses:
+        "200":
+          {
+            description: "JSON result. Objects include content (iCalendar or vCard), uid, path and etag.",
+          }
+        "201": { description: Created }
+        "403": { description: Missing permission or disabled feature }
+        "412": { description: Failed ETag precondition }
+    delete:
+      summary: Delete an item
+      tags: [DAV]
+      parameters:
+        - { name: If-Match, in: header, schema: { type: string } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+        "403": { description: Missing permission or disabled feature }
+        "412": { description: Failed ETag precondition }
   /v1/accounts/{id}/vacation:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2315,6 +2448,12 @@ paths:
               type: object
               required: [name]
               properties:
+                permissions:
+                  {
+                    type: array,
+                    items: { type: string },
+                    description: "Defaults to full access. GET keys returns available presets.",
+                  }
                 name: { type: string }
       responses:
         "201":
@@ -2344,6 +2483,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  presets:
+                    { type: object, additionalProperties: { type: array, items: { type: string } } }
                   api_keys: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
 
 components:
@@ -2859,7 +3000,7 @@ components:
                   updated_at: { type: string, format: date-time }
     Features:
       type: object
-      description: Feature switches of an app. Unset means on (except `catch_all`, which is off by default).
+      description: Feature switches of an app. Unset means on (except `catch_all`, `calendars` and `contacts`, which default to off).
       properties:
         mailboxes: { type: boolean }
         mail_access: { type: boolean }
@@ -2869,6 +3010,8 @@ components:
         templates: { type: boolean }
         webhooks: { type: boolean }
         custom_domains: { type: boolean }
+        calendars: { type: boolean, default: false }
+        contacts: { type: boolean, default: false }
         catch_all: { type: boolean }
     App:
       type: object
@@ -2900,6 +3043,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
+        permissions: { type: array, items: { type: string } }
         prefix: { type: string, example: bm_OymdD9ke }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
@@ -2910,6 +3054,8 @@ components:
         id: { type: string, format: uuid }
         address: { type: string, example: ali@shop.example.com }
         local_part: { type: string }
+        calendars: { type: boolean }
+        contacts: { type: boolean }
         display_name: { type: [string, "null"] }
         forwarding:
           type: object

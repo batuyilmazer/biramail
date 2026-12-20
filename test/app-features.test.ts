@@ -9,8 +9,10 @@ beforeAll(async () => {
 beforeEach(() => t.reset())
 afterAll(() => t.close())
 
-// Every feature starts on except catch_all, which is opt-in.
-const allOn = Object.fromEntries(APP_FEATURES.map((f) => [f, f !== 'catch_all']))
+// Every feature starts on except calendars, contacts and catch_all, which is opt-in.
+const allOn = Object.fromEntries(
+  APP_FEATURES.map((f) => [f, !['catch_all', 'calendars', 'contacts'].includes(f)]),
+)
 const basic = (address: string, password: string) =>
   `Basic ${Buffer.from(`${address}:${password}`).toString('base64')}`
 

@@ -6,6 +6,7 @@ import { type App, mailAccounts } from '../../db/schema.js'
 import { baseDomain } from '../../lib/base-domain.js'
 import { notFound } from '../../lib/errors.js'
 import { featurePatchSchema } from '../../lib/features.js'
+import { permissions, presets } from '../../lib/scopes.js'
 import { appSlugSchema } from '../../lib/slug.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import { dkimTxt, signingKey } from '../../outbound/dkim.js'
@@ -58,7 +59,8 @@ const UpdateAppBody = z
       ),
     'nothing to update',
   )
-const CreateKeyBody = z.object({ name: nameSchema })
+
+const CreateKeyBody = z.object({ name: nameSchema, permissions }).strict()
 const PauseBody = z.object({ reason: z.string().trim().min(1).max(500).optional() })
 const IdParam = z.uuid()
 
@@ -167,12 +169,19 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
       )
       .post('/:id/keys', async (c) => {
         const body = await parseBody(c, CreateKeyBody)
-        const { key, record } = await apps.createKey(id(c.req.param('id')), body.name)
+        const { key, record } = await apps.createKey(
+          id(c.req.param('id')),
+          body.name,
+          body.permissions,
+        )
         // The plain key is returned exactly once.
         return c.json({ api_key: { ...serializeKey(record), key } }, 201)
       })
       .get('/:id/keys', async (c) =>
-        c.json({ api_keys: (await apps.listKeys(id(c.req.param('id')))).map(serializeKey) }),
+        c.json({
+          presets,
+          api_keys: (await apps.listKeys(id(c.req.param('id')))).map(serializeKey),
+        }),
       )
       .delete('/:id/keys/:keyId', async (c) => {
         const record = await apps.revokeKey(id(c.req.param('id')), id(c.req.param('keyId')))

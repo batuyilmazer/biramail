@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { forbidden } from '../../lib/errors.js'
 import { assertFeature, requireFeature } from '../../lib/features.js'
 import { localPartSchema, passwordSchema } from '../../lib/local-part.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
@@ -31,6 +32,8 @@ function updateBody(maxForwardTargets: number) {
     .object({
       display_name: displayNameSchema.optional(),
       password: passwordSchema.optional(),
+      calendars: z.boolean().optional(),
+      contacts: z.boolean().optional(),
       forwarding: forwarding.optional(),
       /** `ali+tag@` reaches the account and it may send as it. */
       plus_addressing: z.boolean().optional(),
@@ -40,6 +43,8 @@ function updateBody(maxForwardTargets: number) {
     .refine(
       (b) =>
         b.display_name !== undefined ||
+        b.calendars !== undefined ||
+        b.contacts !== undefined ||
         b.password !== undefined ||
         b.forwarding !== undefined ||
         b.plus_addressing !== undefined ||
@@ -64,6 +69,7 @@ export function v1AccountRoutes(
   return new Hono<AppEnv>()
     .use(requireFeature('mailboxes'))
     .post('/', async (c) => {
+      checkPassword(c.get('permissions'))
       const body = await parseBody(c, CreateBody)
       const { account, generatedPassword } = await accounts.create(c.get('app'), {
         localPart: body.local_part,
@@ -100,6 +106,14 @@ export function v1AccountRoutes(
     .patch('/:id', async (c) => {
       const body = await parseBody(c, UpdateBody)
       if (body.forwarding) assertFeature(c.get('app'), 'forwarding')
+      const allowed = c.get('permissions')
+      if (body.password !== undefined) checkPassword(allowed)
+      if (
+        allowed &&
+        !allowed.includes('accounts.write') &&
+        Object.keys(body).some((k) => k !== 'password')
+      )
+        throw forbidden('Missing account permission')
       const account = await accounts.update(c.get('app'), id(c.req.param('id')), {
         displayName: body.display_name,
         password: body.password,
@@ -107,13 +121,21 @@ export function v1AccountRoutes(
           body.forwarding === undefined
             ? undefined
             : body.forwarding && { to: body.forwarding.to, keepCopy: body.forwarding.keep_copy },
+        calendars: body.calendars,
+        contacts: body.contacts,
         plusAddressing: body.plus_addressing,
         sendDelaySeconds: body.send_delay_seconds,
       })
+      if (allowed && !allowed.includes('accounts.read'))
+        return c.json({ account: { id: account.id } })
       return c.json({ account: serializeAccount(account, c.get('app')) })
     })
     .delete('/:id', async (c) => {
       await accounts.delete(c.get('app'), id(c.req.param('id')))
       return c.body(null, 204)
     })
+}
+
+function checkPassword(p?: string[]) {
+  if (p && !p.includes('accounts.password')) throw forbidden('Missing password permission')
 }

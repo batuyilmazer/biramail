@@ -66,9 +66,8 @@ const SAFE_INLINE = /^(image\/(png|jpeg|gif|webp)|text\/plain|application\/pdf)$
  * JMAP (RFC 8620 core, RFC 8621 mail) for desktop and web clients. Users log in with their mail
  * address and password (HTTP Basic); each login sees exactly one account, its own.
  */
-export function jmapRoutes(deps: JmapDeps) {
+export function jmapRoutes(deps: JmapDeps, auth = new AccountAuthenticator(deps.db)) {
   const limits = deps.limits ?? DEFAULT_LIMITS
-  const auth = new AccountAuthenticator(deps.db)
   const push = new PushHub(deps.listen, deps.logger)
   const app = new Hono<JmapEnv>()
 
