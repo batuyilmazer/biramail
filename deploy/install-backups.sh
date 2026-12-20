@@ -8,7 +8,8 @@
 #   daily 04:45 server time   backup.sh
 #   Sundays 05:30             restore-test.sh
 #   every 5 minutes           watchdog.sh (alerts when the stack is down)
-# Alerts go to ntfy when NTFY_URL and NTFY_TOPIC are set in app.env.
+# Alerts go to Telegram (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID) and/or ntfy
+# (NTFY_URL + NTFY_TOPIC) when set in app.env.
 set -eu
 
 DIR=/server/services/biramail

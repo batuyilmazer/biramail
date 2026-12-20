@@ -160,9 +160,12 @@ subdomain; Traefik gets its own Let's Encrypt certificate).
 ## Backups and alerts
 
 `install-backups.sh` (as root, once; safe to re-run) copies the scripts below
-next to the stack and writes `/etc/cron.d/biramail-backup`. Alerts go to ntfy
-when `NTFY_URL` and `NTFY_TOPIC` (and `NTFY_TOKEN` for a protected topic) are
-set in `app.env`; without them they are only written to the logs.
+next to the stack and writes `/etc/cron.d/biramail-backup`. Alerts go to the
+same channels as the service's own alerts, read from `app.env`: Telegram when
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set, ntfy when `NTFY_URL` and
+`NTFY_TOPIC` (and `NTFY_TOKEN` for a protected topic) are set. Without either
+they are only written to the logs. After changing `ntfy.sh`, re-run
+`install-backups.sh` to copy it to the server.
 
 | Script | When | What |
 | --- | --- | --- |
