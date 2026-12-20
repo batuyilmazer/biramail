@@ -55,6 +55,8 @@ open an issue.
 | Calendars and contacts (CalDAV / CardDAV) | ❌ | ✅ | ✅ (SOGo) | ❌ | ❌ |
 | Exchange / ActiveSync clients | ❌ | ✅ | ✅ (ActiveSync via SOGo) | ❌ | ❌ |
 | Sieve filters | ❌ (JSON rules instead) | ✅ | ✅ | ❌ | ❌ |
+| Plus addressing, catch-all and forwarding | ✅ (forwarding with SRS and ARC) | ✅ | ✅ | ✅ (routes to addresses, HTTP or SMTP) | ❌ (inbound webhook only; forwarding is your code) |
+| Auto-reply (vacation messages) | ✅ (JMAP VacationResponse and rules) | ✅ (Sieve) | ✅ (SOGo / Sieve) | ❌ | ❌ |
 | HTTP send API for apps | ✅ (Resend-compatible, batch, scheduled send and cancel, delivery TTL) | ❌ (SMTP and JMAP) | ❌ (SMTP) | ✅ (its own API) | ✅ |
 | Delivery webhooks (delivered, bounce, complaint) | ✅ (signed) | ✅ (event webhooks) | ❌ | ✅ | ✅ |
 | Open and click tracking | ✅ | ❌ | ❌ | ✅ | ✅ |
@@ -63,8 +65,12 @@ open an issue.
 | Email templates | ✅ (ready-made verification code, magic link and notice, plus stored templates) | ❌ | ❌ | ❌ | ✅ (stored templates) |
 | Newsletters / audiences | ✅ | ❌ | ❌ | ❌ | ✅ |
 | Isolated tenants with their own API keys | ✅ (apps) | ✅ (Enterprise only) | ❌ (domains, no API tenants) | ✅ (organizations) | ✅ (teams, domain-scoped keys) |
+| Permissions for other developers | ✅ (developer passes: friends sign in, set up their own apps in a wizard and get only the domains, features and limits you allow; revoking a pass pauses their apps) | ✅ (roles and permissions) | ✅ (domain admins) | ✅ (organization users) | ✅ (team members, sending-only API keys) |
 | MCP server for AI assistants | ✅ | ❌ | ❌ | ❌ | ✅ |
 | Spam filtering | ✅ (Rspamd) | ✅ (built-in statistical; AI in Enterprise) | ✅ (Rspamd) | ✅ (SpamAssassin, optional) | ✅ (managed) |
+| One-command install and setup checks | ✅ (installer, `biramail doctor` checks DNS, ports, TLS and blocklists and says how to fix them) | ✅ (install script, DNS records in the admin) | ✅ (install script, DNS check page) | ✅ (install script, DNS checks) | ✅ (nothing to install, domain DNS checks) |
+| Backups | ✅ (`biramail backup` and `restore`; encrypted off-site copies to Cloudflare R2) | ❌ (back up the storage backend yourself) | ✅ (backup script) | ❌ (back up the database yourself) | ✅ (managed) |
+| Operator alerts | ✅ (Telegram: blocklist hits, auto-paused apps, volume spikes, failed backups) | ✅ (Enterprise only: metric alerts by webhook or email) | ✅ (watchdog emails) | ❌ | ❌ |
 | Clustering / high availability | ❌ (one server) | ✅ | ❌ | ✅ (multiple workers) | ✅ (managed) |
 | Sending reputation handled for you | ❌ (your own IP; built-in warm-up, per-provider pacing and outbound spam guard) | ❌ (your own IP) | ❌ (your own IP) | ❌ (your own IP) | ✅ (shared IPs, dedicated IP $30 a month) |
 
