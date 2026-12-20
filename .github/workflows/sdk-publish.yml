@@ -6,7 +6,7 @@ name: Publish SDK
 # GitHub Actions, repository batuyilmazer/biramail, workflow sdk-publish.yml.
 on:
   push:
-    tags: ['sdk-v*']
+    tags: ["sdk-v*"]
   workflow_dispatch:
 
 permissions:
