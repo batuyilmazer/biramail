@@ -43,29 +43,30 @@ curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.
 
 biramail sits between two kinds of product: self-hosted mail servers (mailboxes for people) and
 developer email APIs (sending for apps). This table is our honest reading of each project's own
-docs as of December 2026. If something here is wrong or out of date, please open an issue.
+docs as of December 2026. Prices are from each vendor's pricing page. If something here is wrong or out of date, please
+open an issue.
 
 | | biramail | [Stalwart](https://stalw.art) | [Mailcow](https://mailcow.email) | [Postal](https://github.com/postalserver/postal) | [Resend](https://resend.com) |
 | --- | --- | --- | --- | --- | --- |
-| Where it runs | Your server | Your server | Your server | Your server | Their cloud |
-| License | AGPL-3.0 | AGPL-3.0, plus a paid Enterprise edition | GPL-3.0 | MIT | Proprietary |
-| Written in | TypeScript | Rust | Postfix, Dovecot, SOGo, PHP | Ruby | n/a |
-| Mailboxes over IMAP / POP3 | Yes | Yes | Yes | No | No |
-| JMAP | Yes | Yes | No | No | No |
-| Calendars and contacts (CalDAV / CardDAV) | **No** | Yes | Yes (SOGo) | No | No |
-| Exchange / ActiveSync clients | **No** | Yes | ActiveSync (SOGo) | No | No |
-| Bundled webmail | **No** (works with JMAP webmails) | No | Yes (SOGo) | No | No |
-| Sieve filters | **No** (JSON rules instead) | Yes | Yes | No | No |
-| HTTP send API for apps | Yes, Resend-compatible | No (SMTP and JMAP) | No (SMTP) | Yes, its own | Yes |
-| Delivery webhooks (bounce, open, click) | Yes | Some events | No | Yes | Yes |
-| Inbound mail to your app (webhook) | Yes | Via MTA hooks | No | Yes | Yes |
-| Newsletters / audiences | Yes | No | No | No | Yes |
-| Isolated tenants with their own API keys | Yes (apps) | Yes (Enterprise) | Domains, no API tenants | Yes (organizations) | Teams and domains |
-| MCP server for AI assistants | Yes | No | No | No | Yes |
-| Spam filtering | Rspamd | Built-in (statistical, optional AI) | Rspamd | SpamAssassin (optional) | Managed for you |
-| Clustering / high availability | **No**, one server | Yes | No | Multiple workers | Managed for you |
-| Sending reputation | Your IP, you warm it up | Your IP | Your IP | Your IP | Theirs, shared or dedicated |
-| Age and track record | **New (2026), small user base** | Mature, large community | Mature, large community | Mature | Commercial, widely used |
+| Self-hosted | ✅ | ✅ | ✅ | ✅ | ❌ (their cloud) |
+| Price | ✅ (free) | ✅ (free Community edition; Enterprise is paid per mailbox) | ✅ (free; paid support optional) | ✅ (free) | ❌ (paid; free tier 3,000 mails a month and 100 a day, Pro from $20 a month, newsletters from $40 a month) |
+| Mailboxes over IMAP / POP3 | ✅ | ✅ | ✅ | ❌ | ❌ |
+| JMAP | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Calendars and contacts (CalDAV / CardDAV) | ❌ | ✅ | ✅ (SOGo) | ❌ | ❌ |
+| Exchange / ActiveSync clients | ❌ | ✅ | ✅ (ActiveSync via SOGo) | ❌ | ❌ |
+| Sieve filters | ❌ (JSON rules instead) | ✅ | ✅ | ❌ | ❌ |
+| HTTP send API for apps | ✅ (Resend-compatible, batch, scheduled send and cancel, delivery TTL) | ❌ (SMTP and JMAP) | ❌ (SMTP) | ✅ (its own API) | ✅ |
+| Delivery webhooks (delivered, bounce, complaint) | ✅ (signed) | ✅ (event webhooks) | ❌ | ✅ | ✅ |
+| Open and click tracking | ✅ | ❌ | ❌ | ✅ | ✅ |
+| Inbound mail to your app (webhook) | ✅ | ✅ (via MTA hooks) | ❌ | ✅ | ✅ |
+| Magic links and invite codes for your apps' users | ✅ (one call mails a single-use link, one call verifies it) | ❌ | ❌ | ❌ | ❌ |
+| Email templates | ✅ (ready-made verification code, magic link and notice, plus stored templates) | ❌ | ❌ | ❌ | ✅ (stored templates) |
+| Newsletters / audiences | ✅ | ❌ | ❌ | ❌ | ✅ |
+| Isolated tenants with their own API keys | ✅ (apps) | ✅ (Enterprise only) | ❌ (domains, no API tenants) | ✅ (organizations) | ✅ (teams, domain-scoped keys) |
+| MCP server for AI assistants | ✅ | ❌ | ❌ | ❌ | ✅ |
+| Spam filtering | ✅ (Rspamd) | ✅ (built-in statistical; AI in Enterprise) | ✅ (Rspamd) | ✅ (SpamAssassin, optional) | ✅ (managed) |
+| Clustering / high availability | ❌ (one server) | ✅ | ❌ | ✅ (multiple workers) | ✅ (managed) |
+| Sending reputation handled for you | ❌ (your own IP; built-in warm-up, per-provider pacing and outbound spam guard) | ❌ (your own IP) | ❌ (your own IP) | ❌ (your own IP) | ✅ (shared IPs, dedicated IP $30 a month) |
 
 **Pick biramail** if you want one self-hosted install that gives your apps a Resend-style API
 and also gives people real mailboxes, on a domain you control.
