@@ -23,7 +23,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "email",
@@ -38,8 +39,11 @@
     "url": "git+https://github.com/batuyilmazer/biramail.git",
     "directory": "sdk"
   },
+  "homepage": "https://github.com/batuyilmazer/biramail/tree/main/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/batuyilmazer/biramail/issues"
+  },
   "license": "MIT",
-  "private": true,
   "peerDependencies": {
     "react": ">=18",
     "react-dom": ">=18"
@@ -51,5 +55,6 @@
     "react-dom": {
       "optional": true
     }
-  }
+  },
+  "sideEffects": false
 }
