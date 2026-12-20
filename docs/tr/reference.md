@@ -46,7 +46,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | PATCH | `/v1/accounts/:id` | app anahtarı | `{ display_name?, password? }` |
 | DELETE | `/v1/accounts/:id` | app anahtarı | Hesabı sil (klasörleri ve mailleriyle) |
 | GET | `/v1/accounts/:id/mailboxes` | app anahtarı | Klasörler, toplam ve okunmamış sayılarıyla |
-| GET | `/v1/accounts/:id/messages?mailbox=&limit=&cursor=` | app anahtarı | Mailler, yeniden eskiye. `mailbox` id veya rol (`inbox`, `sent`, ...) |
+| GET | `/v1/accounts/:id/messages?mailbox=&q=&limit=&cursor=` | app anahtarı | Mailler, yeniden eskiye. `mailbox` id veya rol (`inbox`, `sent`, ...); `q` konu, adres ve gövdede arar (tam metin, kelime başı eşleşir) |
 | POST | `/v1/accounts/:id/messages?mailbox=&keywords=` | app anahtarı | Ham maili (`message/rfc822`) içe aktar |
 | GET | `/v1/accounts/:id/messages/:mid` | app anahtarı | Mail, metin/HTML gövde ve ek listesiyle |
 | GET | `/v1/accounts/:id/messages/:mid/raw` | app anahtarı | Ham mail (`message/rfc822`) |
@@ -63,6 +63,7 @@ Tüm istekler `Authorization: Bearer <token>` ile. Hatalar her zaman
 | GET/PATCH/DELETE | `/v1/webhooks/:id` | app anahtarı | Detay, `{ url?, events?, enabled? }`, sil |
 | POST | `/v1/webhooks/:id/rotate-secret` | app anahtarı | Yeni imza anahtarı |
 | GET | `/v1/webhooks/:id/deliveries?limit=` | app anahtarı | Son gönderimler, durum ve hata ile |
+| POST | `/v1/webhooks/:id/deliveries/:deliveryId/retry` | app anahtarı | Gönderimi yeniden sıraya al (bitmiş olanlar yeni deneme takvimiyle başlar) |
 | POST | `/v1/invites` | app anahtarı | Davet kodu üret `{ note?, local_part?, max_uses?, expires_at?, send? }` → `code` bir kez döner |
 | GET | `/v1/invites` | app anahtarı | Davetleri listele (kullanım sayısıyla) |
 | GET/DELETE | `/v1/invites/:id` | app anahtarı | Detay, iptal et |
@@ -397,6 +398,10 @@ dolduysa, mail yine hesaba konur). `"forwarding": null` kapatır. Hesap başına
 - Zarf göndericisi SRS ile yeniden yazılır (`SRS0=hash=tt=domain=local@<uygulama alan adı>`), böylece
   sonraki sunucuda SPF geçer. Anahtar `SRS_SECRET` (yoksa `ADMIN_TOKEN`'dan türetilir), adresler 21
   gün geçerlidir. Geçerli SRS adresine gelen geri dönüşler kabul edilip atılır, sahte olanlar `550`.
+- Gelen kimlik doğrulama açıksa (`SMTP_INBOUND_AUTH`) yönlendirilen kopyaya bir ARC seti eklenir
+  (RFC 8617; `ARC-Seal`, `ARC-Message-Signature`, `ARC-Authentication-Results`), alan adının DKIM
+  anahtarıyla imzalanır. Gmail ve Outlook böylece bizim SPF/DKIM/DMARC sonuçlarımıza güvenebilir.
+  `ARC_SEAL=false` kapatır; mühür atılamazsa kopya yine gider (uyarı loglanır).
 - Junk'a düşen mail, boş göndericili mail (bounce) ve bu hesaptan zaten geçmiş mail (`Delivered-To`
   döngüsü) ya da 25'ten fazla `Received` başlığı olan mail yönlendirilmez.
 
@@ -482,8 +487,13 @@ Tek gönderim IP'sinin karalisteye girmemesi için (Batu'nun kararları, 15 Aral
   (`BLOCKLIST_DOMAINS`, varsayılan `MAIL_BASE_DOMAIN`) sorgulanır. Listede çıkarsa acil uyarı gider.
   Spamhaus, Hetzner DNS'inden gelen anahtarsız sorguları reddettiği için DQS anahtarı gerekir.
 - **Günlük limit** alıcı sayısıyla ölçülür.
-- **Uyarılar:** `NTFY_URL` + `NTFY_TOPIC` (+ korumalı topic için `NTFY_TOKEN`) ile ntfy'a gider;
-  her zaman `alert` mesajıyla loglanır. Aynı uyarı en fazla saatte bir (bazıları 6 saatte bir) tekrarlanır.
+- **Uyarılar:** `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` ile Telegram'a (önerilen) ve/veya
+  `NTFY_URL` + `NTFY_TOPIC` (+ korumalı topic için `NTFY_TOKEN`) ile ntfy'a gider; her zaman `alert`
+  mesajıyla loglanır. Aynı uyarı en fazla saatte bir (bazıları 6 saatte bir) tekrarlanır. Düşük
+  öncelikli uyarılar Telegram'da sessiz gelir. Telegram kurulumu: @BotFather'da `/newbot` ile bot
+  açıp token'ı al, bota bir mesaj yaz, `https://api.telegram.org/bot<token>/getUpdates` çıktısındaki
+  `chat.id` değerini `TELEGRAM_CHAT_ID` yap. Panelin genel bakışındaki "Deneme uyarısı gönder"
+  düğmesi (`POST /admin/alerts/test`) kanalı dener.
 
 ### Abonelikten çıkma (List-Unsubscribe)
 
@@ -729,9 +739,28 @@ Mail istemcileri sunucu ayarlarını kendileri bulur: Thunderbird `GET /mail/con
 `GET /mobileconfig?email=ali@bira.pizza` profili. Alan adının MTA-STS politikası
 `https://mta-sts.<alan>/.well-known/mta-sts.txt` adresinden sunulur (`MTA_STS_MODE`
 `none|testing|enforce`, varsayılan `testing`); TLS raporları `tls-reports@<ana alan>` ve
-`POST /tlsrpt` ile alınıp loglanır. Alan adı DNS listesine isteğe bağlı SRV ve
+`POST /tlsrpt` ile alınıp loglanır ve saklanır. Alan adı DNS listesine isteğe bağlı SRV ve
 `_smtp._tls` kayıtları eklendi. Giden tarafta işçi karşı alan adının MTA-STS politikasına uyar
 (`OUTBOUND_MTA_STS`, `enforce` politikada yalnız eşleşen MX ve zorunlu TLS).
+
+### DMARC ve TLS raporları
+
+`dmarc-reports@<ana alan>` DMARC toplu raporlarını (XML, gzip ya da zip ek) alır; rapor
+ayrıştırılıp `dmarc_reports` tablosuna yazılır, posta kutusuna düşmez, aynı rapor iki kez
+saklanmaz. Önerilen DMARC kayıtlarında `rua=mailto:dmarc-reports@<ana alan>` vardır; özel alan
+adlarının raporları için ana alan bir kez `*._report._dmarc.<ana alan> TXT "v=DMARC1"` yayınlar
+(`biramail dns` listeler). Panelin **Raporlar** sekmesi alan adı başına geçme oranını, gönderen
+kaynakları (kaynak IP, DKIM/SPF sonucu, mesaj sayısı; başarısızlar önce) ve gelen raporları; ayrıca
+TLS raporlarını (başarılı/başarısız oturum, hata türleri) gösterir.
+
+### Tam metin arama
+
+Her mailin gövde metni (metin yoksa HTML'den çıkarılan metin, ilk 100.000 karakter) ve ek adları
+`message_search` tablosunda tutulur (PostgreSQL `to_tsvector('simple', ...)` GIN dizini; dil
+bağımsız, kök bulma yok). JMAP `Email/query` `body` ve `text` filtreleri, REST `?q=` ve panelin
+hesap sayfasındaki arama kutusu bunu kullanır; her kelime kelime başı olarak eşleşmelidir
+(`fatu` → `fatura`). Bu özellikten önce saklanan mailler açılışta arka planda dizinlenir; o sırada
+henüz dizinlenmemiş mailler önizlemeden aranır. IMAP `SEARCH BODY/TEXT` gövdeyi doğrudan tarar.
 
 ### POP3
 
@@ -829,6 +858,16 @@ hatasında olaylar düşer ve bu durum stdout'a yazılır. Sağlık kontrolleri 
 loglanmaz, admin yazmaları (POST/PATCH/DELETE) iz için loglanır. `LOG_RETENTION_DAYS` (varsayılan
 30) günden eski kayıtlar saatlik silinir; `LOG_STORE=false` tabloya yazmayı kapatır.
 
+**Bakım işi.** Servis günde bir kez (açılıştan 10 dakika sonra başlayarak) temizlik yapar:
+`CHANGE_LOG_RETENTION_DAYS` (varsayılan 90) günden eski `jmap_changes` ve `imap_expunged`
+satırlarını siler (her hesap/posta kutusunun en yeni satırı durumu korumak için kalır). Daha eski
+bir durumla gelen JMAP `/changes` çağrısı `cannotCalculateChanges` alır ve istemci baştan eşitler;
+IMAP QRESYNC istemcisi eksik UID'lerin tamamını `VANISHED (EARLIER)` olarak alır.
+`JMAP_UPLOAD_RETENTION_HOURS` (varsayılan 24) saatten eski JMAP yüklemeleri unutulur. Hiçbir mesaj,
+giden mail ya da yüklemenin kullanmadığı ve `BLOB_GC_GRACE_HOURS` (varsayılan 24) saatten eski
+blob'lar silinir; veritabanında hiç mesaj yoksa blob temizliği güvenlik için atlanır.
+`MAINTENANCE=false` hepsini kapatır.
+
 | Uç | Açıklama |
 | --- | --- |
 | `GET /admin/logs` | Filtreler: `level` (en düşük), `category` (`http,smtp_in,outbound,webhook,jmap,system`), `app_id`, `account_id`, `q` (mesaj veya alanlarda metin), `since`, `until`. Sayfalama `before=<next_before>`, canlı takip `after=<son id>`. |
@@ -836,6 +875,10 @@ loglanmaz, admin yazmaları (POST/PATCH/DELETE) iz için loglanır. `LOG_RETENTI
 | `GET /admin/overview` | Panelin özet sayıları |
 | `GET /admin/accounts` | Tüm uygulamaların hesapları (`app_id`, `q`) |
 | `GET /admin/outbound` | Giden alıcılar (`app_id`, `status`, `q`, `before`) |
+| `GET /admin/reports/dmarc`, `GET /admin/reports/dmarc/:id`, `GET /admin/reports/tls` | DMARC ve TLS raporları (`days`, `domain`) |
+| `POST /admin/outbound/:id/retry`, `POST /admin/outbound/:id/cancel` | Kuyruktaki bir alıcıyı hemen dene ya da iptal et (`email.canceled` olayı); teslim sürüyorsa `409` |
+| `POST /admin/outbound/retry` | Ertelenmiş (en az bir kez denenmiş) tüm alıcıları hemen dene (`app_id`, `domain`) |
+| `GET /admin/blocklists` | Son karaliste kontrolünün sonucu (genel bakış kartı) |
 | `GET /admin/suppressions`, `DELETE /admin/suppressions/:appId/:address` | Engel listesi |
 
 ## Geliştirme

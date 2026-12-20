@@ -13,6 +13,7 @@ import { ApiError, notFound } from '../lib/errors.js'
 import type { BlobStore } from '../store/blobs.js'
 import { type ParsedMessage, parseMessage } from '../store/parse.js'
 import { QuotaService } from './quota.js'
+import { bodyMatches, indexMessage } from './search.js'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
@@ -176,6 +177,7 @@ export class MessageStore {
       await tx
         .insert(messageMailboxes)
         .values(mailboxIds.map((mailboxId) => ({ messageId: message.id, mailboxId })))
+      await indexMessage(tx, message.id, parsed)
       return message
     })
   }
@@ -183,9 +185,15 @@ export class MessageStore {
   /** Newest first, keyset-paginated; optionally only one mailbox. */
   async list(
     accountId: string,
-    opts: { mailboxId?: string; limit: number; cursor?: MessageCursor },
+    opts: { mailboxId?: string; q?: string; limit: number; cursor?: MessageCursor },
   ): Promise<Message[]> {
     const conds = [eq(messages.accountId, accountId)]
+    if (opts.q) {
+      const like = `%${opts.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
+      conds.push(
+        sql`(coalesce(${messages.subject}, '') ilike ${like} or ${messages.from}::text ilike ${like} or ${messages.to}::text ilike ${like} or ${bodyMatches(opts.q)})`,
+      )
+    }
     if (opts.cursor) {
       conds.push(
         sql`(${messages.receivedAt}, ${messages.id}) < (${opts.cursor.receivedAt.toISOString()}::timestamptz, ${opts.cursor.id}::uuid)`,

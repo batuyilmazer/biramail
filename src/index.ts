@@ -6,6 +6,7 @@ import { type AppDeps, createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
 import { runMigrations } from './db/migrate.js'
+import { arcSealer } from './forwarding/arc.js'
 import { Forwarder } from './forwarding/forwarder.js'
 import { Srs } from './forwarding/srs.js'
 import { setLanguage } from './i18n/index.js'
@@ -15,7 +16,7 @@ import { AccountAuthenticator } from './jmap/auth.js'
 import { PushHub } from './jmap/push.js'
 import { setBaseDomain } from './lib/base-domain.js'
 import { setBrandName } from './lib/brand.js'
-import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
+import { DMARC_REPORT_LOCAL_PART, TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
 import { setAllowPrivateTargets } from './lib/safe-http.js'
 import { TlsFiles, waitForFiles } from './lib/tls-files.js'
@@ -31,10 +32,13 @@ import { DeliveryWorker } from './outbound/worker.js'
 import { createPop3Server } from './pop3/server.js'
 import { AccountService } from './services/accounts.js'
 import { AppService } from './services/apps.js'
+import { MaintenanceService } from './services/maintenance.js'
 import { MessageStore } from './services/messages.js'
 import { OAuthService } from './services/oauth.js'
 import { PassService } from './services/passes.js'
 import { QuotaService } from './services/quota.js'
+import { ReportService } from './services/reports.js'
+import { SearchBackfill } from './services/search.js'
 import { VacationService } from './services/vacation.js'
 import { WarmupService } from './services/warmup.js'
 import { createInboundSmtp } from './smtp/inbound.js'
@@ -69,6 +73,10 @@ const alerter = new OpsAlerter(
   config.NTFY_URL && config.NTFY_TOPIC
     ? { url: config.NTFY_URL, topic: config.NTFY_TOPIC, token: config.NTFY_TOKEN }
     : undefined,
+  Date.now,
+  config.TELEGRAM_BOT_TOKEN && config.TELEGRAM_CHAT_ID
+    ? { token: config.TELEGRAM_BOT_TOKEN, chatId: config.TELEGRAM_CHAT_ID }
+    : undefined,
 )
 const rspamd = config.RSPAMD_URL
   ? new RspamdClient(config.RSPAMD_URL, config.RSPAMD_TIMEOUT_MS)
@@ -101,10 +109,36 @@ const throttle = config.OUTBOUND_ENABLED
       maxConnectionsPerProvider: config.OUTBOUND_PROVIDER_CONNECTIONS,
     })
   : undefined
+const blocklists =
+  config.OUTBOUND_IPS.length > 0
+    ? new BlocklistMonitor(
+        {
+          ips: config.OUTBOUND_IPS,
+          domains: config.BLOCKLIST_DOMAINS.length
+            ? config.BLOCKLIST_DOMAINS
+            : [config.MAIL_BASE_DOMAIN],
+          dqsKey: config.SPAMHAUS_DQS_KEY,
+          intervalMs: config.BLOCKLIST_CHECK_MINUTES * 60_000,
+        },
+        alerter,
+        logger,
+      )
+    : null
 const server = serve(
   {
-    fetch: createApp({ db, config, logger, blobs, listen, outboundScan, jobs, warmup, throttle })
-      .fetch,
+    fetch: createApp({
+      db,
+      config,
+      logger,
+      blobs,
+      listen,
+      outboundScan,
+      jobs,
+      warmup,
+      throttle,
+      blocklists: blocklists ?? undefined,
+      alerter,
+    }).fetch,
     port: config.PORT,
   },
   (info) => logger.info('listening', { port: info.port }),
@@ -115,7 +149,12 @@ const srs = new Srs(
   config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
 )
 const inboundQueue = new OutboundQueue(db, blobs, outboundScan)
-const forwarder = new Forwarder(inboundQueue, srs, logger)
+const forwarder = new Forwarder(
+  inboundQueue,
+  srs,
+  logger,
+  config.ARC_SEAL ? arcSealer(db) : undefined,
+)
 // One key/certificate pair for every mail listener, re-read hourly so a renewed
 // certificate is served without a restart.
 if (config.SMTP_TLS_KEY_FILE && config.SMTP_TLS_CERT_FILE) {
@@ -139,6 +178,8 @@ const smtp =
         spam: rspamd,
         forwarding: { forwarder, srs },
         tlsReportAddress: `${TLS_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
+        dmarcReportAddress: `${DMARC_REPORT_LOCAL_PART}@${config.MAIL_BASE_DOMAIN}`,
+        reports: new ReportService(db),
         quota: new QuotaService(db, logger),
         vacation: new VacationService(db, inboundQueue, logger),
         ipLimits: {
@@ -286,21 +327,6 @@ const guard = new ReputationGuard(db, alerter, logger, {
 })
 guard.start()
 
-const blocklists =
-  config.OUTBOUND_IPS.length > 0
-    ? new BlocklistMonitor(
-        {
-          ips: config.OUTBOUND_IPS,
-          domains: config.BLOCKLIST_DOMAINS.length
-            ? config.BLOCKLIST_DOMAINS
-            : [config.MAIL_BASE_DOMAIN],
-          dqsKey: config.SPAMHAUS_DQS_KEY,
-          intervalMs: config.BLOCKLIST_CHECK_MINUTES * 60_000,
-        },
-        alerter,
-        logger,
-      )
-    : null
 blocklists?.start()
 
 const webhooks = new WebhookDispatcher({ db, logger })
@@ -318,12 +344,27 @@ const sweepPasses = () =>
     .then(() => oauthSweep.sweep())
     .catch((err) => logger.error('oauth sweep failed', { error: String(err) }))
 void sweepPasses()
+
+const maintenance = config.MAINTENANCE
+  ? new MaintenanceService(db, blobs, {
+      changeRetentionDays: config.CHANGE_LOG_RETENTION_DAYS,
+      uploadRetentionHours: config.JMAP_UPLOAD_RETENTION_HOURS,
+      blobGraceHours: config.BLOB_GC_GRACE_HOURS,
+      logger,
+    })
+  : null
+maintenance?.start()
+// Messages stored before full-text search existed get their search text in the background.
+const searchBackfill = new SearchBackfill(db, blobs, logger)
+searchBackfill.start()
 const passTimer = setInterval(sweepPasses, 10 * 60_000)
 passTimer.unref()
 
 const shutdown = (signal: string) => {
   logger.info('shutting down', { signal })
   clearInterval(passTimer)
+  maintenance?.stop()
+  searchBackfill.stop()
   tlsFiles?.stop()
   smtp?.close(() => {})
   for (const s of submissionServers) s.close(() => {})

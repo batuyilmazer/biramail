@@ -3,10 +3,12 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   imapExpunged,
+  imapExpungedFloors,
   type Mailbox,
   type Message,
   mailboxes,
   messageMailboxes,
+  messageSearch,
   messages,
 } from '../db/schema.js'
 import { type MessageStore, normalizeKeywords } from '../services/messages.js'
@@ -242,8 +244,27 @@ export class ImapStore {
     return Number(row?.m ?? 1)
   }
 
-  /** UIDs removed from the mailbox after `modseq` (QRESYNC), ascending. */
+  /**
+   * UIDs removed from the mailbox after `modseq` (QRESYNC), ascending. When maintenance has
+   * pruned that part of the log, every UID below UIDNEXT that is not in the mailbox is
+   * returned instead (RFC 7162 lets VANISHED name UIDs the client never saw).
+   */
   async vanishedSince(mailboxId: string, modseq: number): Promise<number[]> {
+    const [floor] = await this.db
+      .select({ modseq: imapExpungedFloors.modseq })
+      .from(imapExpungedFloors)
+      .where(eq(imapExpungedFloors.mailboxId, mailboxId))
+    if (floor && modseq < floor.modseq) {
+      const missing = await this.db.execute<{ uid: number }>(sql`
+        select g::int as uid
+        from ${mailboxes} b, generate_series(1, b.uid_next - 1) g
+        where b.id = ${mailboxId}
+          and not exists (
+            select 1 from ${messageMailboxes} mm where mm.mailbox_id = b.id and mm.uid = g
+          )
+        order by g`)
+      return missing.map((r) => Number(r.uid))
+    }
     const rows = await this.db
       .select({ uid: imapExpunged.uid })
       .from(imapExpunged)
@@ -360,6 +381,10 @@ export class ImapStore {
             .values({ ...rest, id: randomUUID() })
             .returning({ id: messages.id })
           if (!dup) continue
+          // The copy finds the same text as the original.
+          await tx.execute(
+            sql`insert into ${messageSearch} (message_id, body) select ${dup.id}, body from ${messageSearch} where message_id = ${id} on conflict do nothing`,
+          )
           messageId = dup.id
         }
         const [row] = await tx

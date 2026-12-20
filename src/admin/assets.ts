@@ -57,6 +57,7 @@ export const panelHtml = () => `<!doctype html>
     <a href="#/outbound" data-admin>${t('Outbound queue')}</a>
     <a href="#/suppressions" data-admin>${t('Suppression list')}</a>
     <a href="#/warmup" data-admin>${t('IP warm-up')}</a>
+    <a href="#/reports" data-admin>${t('Reports')}</a>
     <a href="#/passes" data-admin>${t('Developer invites')}</a>
     <a href="#/logs">${t('Logs')}</a>
     <a href="#/mcp">MCP</a>
@@ -204,8 +205,23 @@ function stat(k, v) { return h('div', { class: 'card stat' }, h('div', { class: 
 
 // ---------------------------------------------------------------- pages
 
+function blocklistCard(b) {
+  if (!b || !b.enabled) return h('p', { class: 'muted' }, t('Blocklist monitoring is off (set OUTBOUND_IPS).'))
+  const st = b.status
+  if (!st) return h('p', { class: 'muted' }, t('First blocklist check has not run yet.'))
+  const summary = st.hits.length
+    ? badge(t('Listed'), 's-bounced')
+    : st.failed ? badge(t('Incomplete'), 's-queued') : badge(t('Clean'), 's-delivered')
+  return h('div', {},
+    h('p', {}, summary, ' ', t('Last check: ') + fmtTime(st.checked_at), ' · ', st.queries + t(' queries'),
+      st.failed ? ' · ' + st.failed + t(' failed') : '', st.spamhaus ? '' : ' · ' + t('Spamhaus off (no DQS key)')),
+    h('p', { class: 'mono muted' }, st.ips.concat(st.domains).join(', ')),
+    st.hits.length ? table([t('List'), t('Listed'), t('Codes')], st.hits.map((x) =>
+      h('tr', {}, h('td', {}, x.list), h('td', { class: 'mono' }, x.target), h('td', { class: 'mono' }, x.codes.join(', '))))) : '')
+}
+
 async function pageOverview() {
-  const [o, errors] = await Promise.all([api('GET', '/overview'), api('GET', '/logs?level=warn&limit=15')])
+  const [o, errors, bl, al] = await Promise.all([api('GET', '/overview'), api('GET', '/logs?level=warn&limit=15'), api('GET', '/blocklists', undefined, true).catch(() => null), api('GET', '/alerts', undefined, true).catch(() => null)])
   await apps()
   const out = o.outbound_24h
   $main.replaceChildren(
@@ -221,6 +237,15 @@ async function pageOverview() {
       stat(t('Suppression list'), o.suppressions),
       stat(t('Warnings / errors (24h)'), (o.logs_24h.warn || 0) + ' / ' + (o.logs_24h.error || 0)),
     ),
+    h('h2', {}, t('Alerts')),
+    al && al.channels.length
+      ? h('p', {}, t('Alerts go to: ') + al.channels.join(', ') + ' ', h('button', { class: 'secondary', onclick: async () => {
+        await api('POST', '/alerts/test')
+        toast(t('Test alert sent'))
+      } }, t('Send test alert')))
+      : h('p', { class: 'muted' }, t('Alerts are only logged. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to get them on Telegram.')),
+    h('h2', {}, t('Blocklists')),
+    blocklistCard(bl),
     h('h2', {}, t('Latest warnings and errors')),
     errors.events.length ? logTable(errors.events) : h('p', { class: 'muted' }, t('No warnings or errors in recent logs.')),
   )
@@ -409,18 +434,33 @@ async function pageOutbound(params) {
         h('td', {}, fmtTime(o.created_at)), h('td', {}, o.app_slug), h('td', { class: 'mono' }, o.from),
         h('td', { class: 'mono' }, o.to), h('td', { class: 'wrap' }, o.subject || ''),
         h('td', {}, badge(o.status, 's-' + o.status), o.attempts ? h('div', { class: 'muted' }, o.attempts + t(' attempts')) : ''),
-        h('td', { class: 'mono wrap' }, o.last_response || '', o.status === 'queued' ? h('div', { class: 'muted' }, t('next: ') + fmtTime(o.next_attempt_at)) : '', o.mx ? h('div', { class: 'muted' }, 'MX ' + o.mx) : '')))
+        h('td', { class: 'mono wrap' }, o.last_response || '', o.status === 'queued' ? h('div', { class: 'muted' }, t('next: ') + fmtTime(o.next_attempt_at)) : '', o.mx ? h('div', { class: 'muted' }, 'MX ' + o.mx) : '')),
+        h('td', {}, o.status === 'queued' ? h('div', { class: 'row' },
+          h('button', { class: 'secondary', onclick: () => queueAction(o.id, 'retry') }, t('Retry now')),
+          h('button', { class: 'secondary', onclick: () => queueAction(o.id, 'cancel') }, t('Cancel delivery'))) : ''))
     }
     before = r.next_before
     more.hidden = !before
   }
   more.onclick = load
+  const queueAction = async (id, action) => {
+    if (action === 'cancel' && !confirm(t('Cancel delivery to this recipient?'))) return
+    await api('POST', '/outbound/' + id + '/' + action)
+    toast(action === 'retry' ? t('Will be tried on the next run') : t('Canceled'))
+    route()
+  }
+  const retryAll = async () => {
+    const r = await api('POST', '/outbound/retry' + qs({ app_id: f.app_id }))
+    toast(r.retried + t(' deferred recipients will be tried now'))
+    route()
+  }
   $main.replaceChildren(
     h('h1', {}, t('Outbound queue')),
+    h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: retryAll }, t('Retry all deferred'))),
     h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
       h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
       h('label', {}, t('Status'), status), h('label', {}, t('Search'), q), h('button', {}, t('Filter'))),
-    h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('App'), t('From'), t('To'), t('Subject'), t('Status'), t('Last response')].map((x) => h('th', {}, x)))), body),
+    h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('App'), t('From'), t('To'), t('Subject'), t('Status'), t('Last response'), ''].map((x) => h('th', {}, x)))), body),
     more,
   )
   await load()
@@ -818,7 +858,7 @@ async function pageAccount(appId, accId, params) {
   const more = h('button', { class: 'secondary more', hidden: true }, t('More'))
   let cursor = null
   const load = async () => {
-    const r = await appApi(appId, 'GET', '/accounts/' + accId + '/messages' + qs({ mailbox: box, limit: 50, cursor }))
+    const r = await appApi(appId, 'GET', '/accounts/' + accId + '/messages' + qs({ mailbox: box, q: params.get('q') || '', limit: 50, cursor }))
     for (const m of r.messages) {
       const unread = !(m.keywords || []).includes('$seen')
       body.append(h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + appId + '/accounts/' + accId + '/messages/' + m.id } },
@@ -863,6 +903,11 @@ async function pageAccount(appId, accId, params) {
       const label = m.name + ' (' + m.total + (m.unread ? ', ' + m.unread + t(' unread') : '') + ')'
       return m.id === box ? h('strong', {}, label) : h('a', { href: '#/apps/' + appId + '/accounts/' + accId + '?mailbox=' + m.id }, label)
     })),
+    h('form', { class: 'filters', onsubmit: (e) => {
+      e.preventDefault()
+      const v = e.target.elements.q.value.trim()
+      location.hash = '#/apps/' + appId + '/accounts/' + accId + qs({ mailbox: box, q: v })
+    } }, h('label', {}, t('Search'), h('input', { name: 'q', value: params.get('q') || '', placeholder: t('subject, address or text') })), h('button', {}, t('Filter'))),
     h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('From'), t('Subject'), t('Size')].map((x) => h('th', {}, x)))), body),
     more,
     h('p', {}, h('a', { href: '#/logs?account_id=' + accId }, t('Logs of this account'))),
@@ -918,16 +963,85 @@ async function pageWebhook(appId, whId) {
     } }, t('Rotate signing secret'))),
     h('div', { id: 'secret' }),
     deliveries.length
-      ? table([t('Time'), t('Event'), t('Status'), t('Attempt'), t('Last response')], deliveries.map((d) => {
+      ? table([t('Time'), t('Event'), t('Status'), t('Attempt'), t('Last response'), ''], deliveries.map((d) => {
         const payload = h('pre', { class: 'mono', hidden: true }, JSON.stringify(d.payload, null, 1))
         return h('tr', { class: 'click', onclick: () => { payload.hidden = !payload.hidden } },
           h('td', {}, fmtTime(d.created_at)), h('td', {}, d.event_type),
           h('td', {}, badge(d.status, d.status === 'delivered' ? 's-delivered' : d.status === 'failed' ? 's-bounced' : 's-queued'),
             d.next_attempt_at ? h('div', { class: 'muted' }, t('next: ') + fmtTime(d.next_attempt_at)) : ''),
           h('td', {}, d.attempts),
-          h('td', { class: 'mono wrap' }, (d.last_status_code ? 'HTTP ' + d.last_status_code + ' ' : '') + (d.last_error || ''), payload))
+          h('td', { class: 'mono wrap' }, (d.last_status_code ? 'HTTP ' + d.last_status_code + ' ' : '') + (d.last_error || ''), payload),
+          h('td', {}, h('button', { class: 'secondary', onclick: async (e) => {
+            e.stopPropagation()
+            await appApi(appId, 'POST', '/webhooks/' + whId + '/deliveries/' + d.id + '/retry')
+            toast(t('Queued for redelivery'))
+            route()
+          } }, t('Redeliver'))))
       }))
       : h('p', { class: 'muted' }, t('No deliveries yet.')),
+  )
+}
+
+// ---------------------------------------------------------------- DMARC and TLS reports
+
+const resultBadge = (v) => badge(v, v === 'pass' ? 's-delivered' : 's-bounced')
+
+async function pageReports(params) {
+  const f = { days: params.get('days') || '30', domain: params.get('domain') || '' }
+  const go = () => { location.hash = '#/reports' + qs(f) }
+  const [d, tls] = await Promise.all([
+    api('GET', '/reports/dmarc' + qs(f)),
+    api('GET', '/reports/tls' + qs({ days: f.days })),
+  ])
+  const days = h('select', { onchange: (e) => { f.days = e.target.value; go() } },
+    ['7', '30', '90', '365'].map((v) => h('option', { value: v, selected: v === f.days }, v + t(' days'))))
+  const domain = h('select', { onchange: (e) => { f.domain = e.target.value; go() } },
+    h('option', { value: '' }, t('All')),
+    d.domains.map((x) => h('option', { value: x.domain, selected: x.domain === f.domain }, x.domain)))
+  const rate = (p, n) => (p + n ? ((p / (p + n)) * 100).toFixed(1) + '%' : '')
+  $main.replaceChildren(
+    h('h1', {}, t('Reports')),
+    h('form', { class: 'filters', onsubmit: (e) => e.preventDefault() },
+      h('label', {}, t('Period'), days), h('label', {}, t('Domain'), domain)),
+    h('h2', {}, 'DMARC'),
+    h('p', { class: 'muted' }, t('Aggregate reports that Gmail, Outlook, Yahoo and others send about mail from your domains. Add this to the DMARC record to receive them:'), ' ', h('code', {}, 'rua=' + (d.rua || ''))),
+    d.domains.length
+      ? table([t('Domain'), t('Reports'), t('Passed'), t('Failed'), t('Pass rate')], d.domains.map((x) =>
+        h('tr', {}, h('td', { class: 'mono' }, x.domain), h('td', {}, x.reports), h('td', {}, x.pass), h('td', {}, x.fail), h('td', {}, rate(x.pass, x.fail)))))
+      : h('p', { class: 'muted' }, t('No DMARC reports in this period.')),
+    d.sources.length ? h('h3', {}, t('Sending sources')) : '',
+    d.sources.length
+      ? table([t('Source IP'), t('From domain'), 'DKIM', 'SPF', t('Disposition'), t('Messages'), t('Reporters')], d.sources.map((x) =>
+        h('tr', {}, h('td', { class: 'mono' }, x.source_ip), h('td', { class: 'mono' }, x.header_from), h('td', {}, resultBadge(x.dkim)), h('td', {}, resultBadge(x.spf)),
+          h('td', {}, x.disposition), h('td', {}, x.count), h('td', { class: 'wrap' }, (x.reporters || []).join(', ')))))
+      : '',
+    d.reports.length ? h('h3', {}, t('Received reports')) : '',
+    d.reports.length
+      ? table([t('Period'), t('Reporter'), t('Domain'), t('Policy'), t('Passed'), t('Failed')], d.reports.map((r) =>
+        h('tr', { class: 'click', onclick: () => { location.hash = '#/reports/dmarc/' + r.id } },
+          h('td', {}, fmtTime(r.begin_at) + ' – ' + fmtTime(r.end_at)), h('td', {}, r.organization), h('td', { class: 'mono' }, r.domain),
+          h('td', {}, 'p=' + (r.policy.p || '')), h('td', {}, r.pass), h('td', {}, r.fail))))
+      : '',
+    h('h2', {}, t('TLS reports')),
+    tls.reports.length
+      ? table([t('Received'), t('Reporter'), t('Period'), t('Successful sessions'), t('Failed sessions'), t('Via'), t('Failures')], tls.reports.map((r) =>
+        h('tr', {}, h('td', {}, fmtTime(r.receivedAt)), h('td', {}, r.organization), h('td', {}, fmtTime(r.beginAt) + ' – ' + fmtTime(r.endAt)),
+          h('td', {}, r.successCount), h('td', {}, r.failureCount ? badge(String(r.failureCount), 's-bounced') : '0'), h('td', {}, r.via),
+          h('td', { class: 'mono wrap' }, r.policies.flatMap((p) => (p.failures || []).map((x) => x.type + (x.mx ? ' @' + x.mx : '') + ' ×' + x.count)).join(', ')))))
+      : h('p', { class: 'muted' }, t('No TLS reports in this period.')),
+  )
+}
+
+async function pageDmarcReport(id) {
+  const { report: r } = await api('GET', '/reports/dmarc/' + id)
+  $main.replaceChildren(
+    h('p', {}, h('a', { href: '#/reports' }, '← ' + t('Reports'))),
+    h('h1', {}, r.organization + ' · ' + r.domain),
+    h('p', { class: 'muted' }, fmtTime(r.beginAt) + ' – ' + fmtTime(r.endAt) + ' · ' + t('Report ID: ') + r.reportId),
+    h('p', { class: 'mono' }, Object.entries(r.policy).map(([k, v]) => k + '=' + v).join('; ')),
+    table([t('Source IP'), t('From domain'), 'DKIM', 'SPF', t('Disposition'), t('Messages')], r.records.map((x) =>
+      h('tr', {}, h('td', { class: 'mono' }, x.sourceIp), h('td', { class: 'mono' }, x.headerFrom), h('td', {}, resultBadge(x.dkim)),
+        h('td', {}, resultBadge(x.spf)), h('td', {}, x.disposition), h('td', {}, x.count)))),
   )
 }
 
@@ -1246,7 +1360,7 @@ async function route() {
     a.classList.toggle('active', target === (parts[0] || ''))
   }
   $main.replaceChildren(h('p', { class: 'muted' }, t('Loading…')))
-  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes', 'warmup']
+  const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes', 'warmup', 'reports']
   if (!isAdmin() && adminOnly.includes(parts[0] || '') && !(parts[0] === 'apps')) { location.hash = '#/apps'; return }
   try {
     if (parts[0] === 'mcp') await pageMcp()
@@ -1266,6 +1380,8 @@ async function route() {
     else if (parts[0] === 'outbound') await pageOutbound(params)
     else if (parts[0] === 'suppressions') await pageSuppressions(params)
     else if (parts[0] === 'warmup') await pageWarmup()
+    else if (parts[0] === 'reports' && parts[1] === 'dmarc' && parts[2]) await pageDmarcReport(parts[2])
+    else if (parts[0] === 'reports') await pageReports(params)
     else if (parts[0] === 'logs') await pageLogs(params)
     else await pageOverview()
   } catch (err) {

@@ -53,4 +53,12 @@ export function v1WebhookRoutes(service: WebhookService) {
       const rows = await service.deliveries(c.get('app'), id(c.req.param('id')), q.limit)
       return c.json({ deliveries: rows.map(serializeDelivery) })
     })
+    .post('/:id/deliveries/:deliveryId/retry', async (c) => {
+      const d = await service.redeliver(
+        c.get('app'),
+        id(c.req.param('id')),
+        id(c.req.param('deliveryId')),
+      )
+      return c.json({ delivery: serializeDelivery(d) }, 202)
+    })
 }

@@ -3,16 +3,20 @@ import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { AdminSessions, GuestSessions } from './admin/session.js'
+import type { Alerter } from './alerts/alerter.js'
 import { AudienceTokens } from './audiences/tokens.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
+import { t, tf } from './i18n/index.js'
 import { setBaseDomain } from './lib/base-domain.js'
+import { brandName } from './lib/brand.js'
 import { ApiError } from './lib/errors.js'
 import { TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import type { Logger } from './lib/logger.js'
 import { parseWith } from './lib/validation.js'
 import { mcpRoutes } from './mcp/server.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
+import type { BlocklistStatus } from './outbound/blocklist.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import type { Throttle } from './outbound/throttle.js'
 import { adminAppRoutes } from './routes/admin/apps.js'
@@ -20,6 +24,7 @@ import { adminFeedbackRoutes } from './routes/admin/feedback.js'
 import { adminLogRoutes } from './routes/admin/logs.js'
 import { adminOverviewRoutes } from './routes/admin/overview.js'
 import { adminPassRoutes } from './routes/admin/passes.js'
+import { adminReportRoutes } from './routes/admin/reports.js'
 import { adminSetupRoutes } from './routes/admin/setup.js'
 import { adminUiRoutes } from './routes/admin/ui.js'
 import { adminWarmupRoutes } from './routes/admin/warmup.js'
@@ -63,6 +68,7 @@ import { MessageStore } from './services/messages.js'
 import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
+import { ReportService } from './services/reports.js'
 import { SetupService } from './services/setup.js'
 import { SubscriptionService } from './services/subscriptions.js'
 import { TemplateService } from './services/templates.js'
@@ -103,6 +109,10 @@ export interface AppDeps {
   warmup?: WarmupService
   /** The delivery worker's throttle, for the panel's list of paused receivers. */
   throttle?: Throttle
+  /** Operator alerts, for the panel's test button (absent in tests that do not need it). */
+  alerter?: Alerter & { channels(): string[] }
+  /** Blocklist monitor, for the panel's blocklist card (absent without OUTBOUND_IPS). */
+  blocklists?: { status(): BlocklistStatus | null }
   /** Background jobs created by the app; filled in by createApp (index.ts starts them, tests tick them). */
   jobs?: { broadcasts?: BroadcastService }
 }
@@ -123,6 +133,8 @@ export function createApp({
   jobs,
   warmup: warmupDep,
   throttle,
+  blocklists,
+  alerter,
 }: AppDeps) {
   setBaseDomain(config.MAIL_BASE_DOMAIN)
   const apps = new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP)
@@ -370,7 +382,20 @@ export function createApp({
   app.route('/admin/feedback', adminFeedbackRoutes(db))
   app.route('/admin/logs', adminLogRoutes(db))
   app.route('/admin/warmup', adminWarmupRoutes(warmup, throttle))
-  app.route('/admin', adminOverviewRoutes(db))
+  app.get('/admin/alerts', (c) => c.json({ channels: alerter?.channels() ?? [] }))
+  app.post('/admin/alerts/test', async (c) => {
+    if (!alerter || alerter.channels().length === 0) {
+      throw new ApiError(409, 'no_alert_channel', 'No alert channel is configured')
+    }
+    await alerter.send({
+      title: tf('Test alert from {brand}', { brand: brandName() }),
+      message: t('Alerts reach this chat. Nothing is wrong.'),
+      priority: 'low',
+    })
+    return c.json({ sent: true, channels: alerter.channels() })
+  })
+  app.route('/admin/reports', adminReportRoutes(new ReportService(db)))
+  app.route('/admin', adminOverviewRoutes(db, blocklists))
 
   // Public: mail client autoconfiguration, MTA-STS policy and TLS reports.
   const mailHost = config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN

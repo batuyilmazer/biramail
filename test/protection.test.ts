@@ -183,6 +183,45 @@ describe('ops alerter', () => {
   })
 })
 
+describe('telegram alerts', () => {
+  it('posts HTML to the bot API, silent for low priority, and hides the token in errors', async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = []
+    const errors: Record<string, unknown>[] = []
+    let fail = false
+    const token = '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    const alerter = new OpsAlerter(
+      { ...silentLogger, error: (_m: string, f?: Record<string, unknown>) => errors.push(f ?? {}) },
+      undefined,
+      Date.now,
+      {
+        token,
+        chatId: '42',
+        apiUrl: 'https://tg.example.test',
+        fetchFn: async (url, init) => {
+          if (fail) throw new Error(`connect failed ${String(url)}`)
+          calls.push({ url: String(url), body: JSON.parse(String(init?.body)) })
+          return new Response('{"ok":true}')
+        },
+      },
+    )
+    expect(alerter.channels()).toEqual(['telegram'])
+    await alerter.send({ title: 'Karalistede <x>', message: 'a & b', priority: 'urgent' })
+    expect(calls[0]?.url).toBe(`https://tg.example.test/bot${token}/sendMessage`)
+    expect(calls[0]?.body).toMatchObject({
+      chat_id: '42',
+      parse_mode: 'HTML',
+      disable_notification: false,
+      text: '🚨 <b>Karalistede &lt;x&gt;</b>\na &amp; b',
+    })
+    await alerter.send({ title: 't', message: 'm', priority: 'low' })
+    expect(calls[1]?.body.disable_notification).toBe(true)
+    fail = true
+    await alerter.send({ title: 't', message: 'm' })
+    expect(JSON.stringify(errors)).not.toContain(token)
+    expect(errors[0]).toMatchObject({ channel: 'telegram' })
+  })
+})
+
 describe('blocklist monitor', () => {
   it('reverses IPv4 and IPv6 addresses', () => {
     expect(reverseIp('178.105.247.37')).toBe('37.247.105.178')
@@ -223,6 +262,7 @@ describe('blocklist monitor', () => {
       'Blocklisted: 178.105.247.37',
       'Spamhaus ZEN refused the query',
     ])
+    expect(monitor.status()).toMatchObject({ failed: 1, spamhaus: true, hits })
   })
 
   it('does not call a check with failed queries clean', async () => {

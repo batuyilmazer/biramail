@@ -1,4 +1,5 @@
 import { isIPv4, isIPv6 } from 'node:net'
+import { DMARC_REPORT_LOCAL_PART } from '../lib/local-part.js'
 
 export interface DnsRecord {
   type: 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'SRV'
@@ -57,8 +58,14 @@ export function installRecords(i: DnsInput): DnsRecord[] {
     {
       type: 'TXT',
       name: `_dmarc.${d}`,
-      value: 'v=DMARC1; p=none; adkim=r; aspf=r',
-      purpose: 'DMARC policy (tighten to quarantine once mail flows)',
+      value: `v=DMARC1; p=none; adkim=r; aspf=r; rua=mailto:${DMARC_REPORT_LOCAL_PART}@${d}`,
+      purpose: 'DMARC policy (tighten to quarantine once mail flows); reports go to the panel',
+    },
+    {
+      type: 'TXT',
+      name: `*._report._dmarc.${d}`,
+      value: 'v=DMARC1',
+      purpose: 'lets custom app domains send their DMARC reports here (RFC 7489 7.1)',
     },
     {
       type: 'MX',

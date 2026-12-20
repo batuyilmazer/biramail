@@ -341,6 +341,20 @@ describe('MCP OAuth', () => {
     expect(reg.status).toBe(400)
   })
 
+  it('registers a client that asks for a secret as a public client', async () => {
+    const res = await t.request('POST', '/oauth/register', {
+      body: {
+        redirect_uris: [CALLBACK],
+        client_name: 'Claude',
+        token_endpoint_auth_method: 'client_secret_post',
+      },
+    })
+    expect(res.status).toBe(201)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(body.token_endpoint_auth_method).toBe('none')
+    expect(body.client_secret).toBeUndefined()
+  })
+
   it('matches loopback redirects port-agnostically and others exactly', () => {
     expect(redirectMatches(['http://127.0.0.1/callback'], 'http://127.0.0.1:3118/callback')).toBe(
       true,

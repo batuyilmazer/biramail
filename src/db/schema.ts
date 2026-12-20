@@ -337,11 +337,39 @@ export const imapExpunged = pgTable(
       .references(() => mailboxes.id, { onDelete: 'cascade' }),
     uid: integer('uid').notNull(),
     modseq: bigint('modseq', { mode: 'number' }).notNull(),
+    /** When the message left the mailbox; maintenance prunes by it. */
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.mailboxId, t.uid] }),
     index('imap_expunged_mailbox_modseq').on(t.mailboxId, t.modseq),
   ],
+)
+
+/**
+ * Highest `imap_expunged` modseq of a mailbox that maintenance pruned. A QRESYNC client whose
+ * known modseq is below it gets every missing UID as VANISHED instead of the exact list.
+ */
+export const imapExpungedFloors = pgTable('imap_expunged_floors', {
+  mailboxId: uuid('mailbox_id')
+    .primaryKey()
+    .references(() => mailboxes.id, { onDelete: 'cascade' }),
+  modseq: bigint('modseq', { mode: 'number' }).notNull(),
+})
+
+/**
+ * Searchable text of a message (body text, HTML as text, attachment names), kept apart from
+ * `messages` so listings do not load it. Full-text index: `to_tsvector('simple', body)`.
+ */
+export const messageSearch = pgTable(
+  'message_search',
+  {
+    messageId: uuid('message_id')
+      .primaryKey()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+  },
+  (t) => [index('message_search_tsv').using('gin', sql`to_tsvector('simple', ${t.body})`)],
 )
 
 export type Mailbox = typeof mailboxes.$inferSelect
@@ -580,6 +608,20 @@ export const jmapChanges = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('jmap_changes_account_type_modseq').on(t.accountId, t.type, t.modseq)],
+)
+
+/**
+ * Highest `jmap_changes` modseq of an account and type that maintenance pruned. `/changes`
+ * calls with an older `sinceState` answer `cannotCalculateChanges`, so the client resyncs.
+ */
+export const jmapChangeFloors = pgTable(
+  'jmap_change_floors',
+  {
+    accountId: uuid('account_id').notNull(),
+    type: text('type').notNull(),
+    modseq: bigint('modseq', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.type] })],
 )
 
 /** Blobs a JMAP client uploaded (RFC 8620 section 6.1); an account may only use its own. */
@@ -1163,4 +1205,58 @@ export const warmupReports = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.day, t.seed] })],
+)
+
+/** DMARC aggregate reports other providers send about mail from our domains (RFC 7489). */
+export const dmarcReports = pgTable(
+  'dmarc_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organization: text('organization').notNull(),
+    reportId: text('report_id').notNull(),
+    domain: text('domain').notNull(),
+    beginAt: timestamp('begin_at', { withTimezone: true }).notNull(),
+    endAt: timestamp('end_at', { withTimezone: true }).notNull(),
+    policy: jsonb('policy').$type<Record<string, unknown>>().notNull(),
+    records: jsonb('records')
+      .$type<
+        {
+          sourceIp: string
+          count: number
+          disposition: string
+          dkim: string
+          spf: string
+          headerFrom: string
+        }[]
+      >()
+      .notNull(),
+    passCount: integer('pass_count').notNull(),
+    failCount: integer('fail_count').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('dmarc_reports_org_report').on(t.organization, t.reportId),
+    index('dmarc_reports_domain_end').on(t.domain, t.endAt),
+  ],
+)
+
+/** SMTP TLS reports about connections to our MX (RFC 8460), by mail or HTTPS. */
+export const tlsReports = pgTable(
+  'tls_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    organization: text('organization').notNull(),
+    reportId: text('report_id').notNull(),
+    beginAt: timestamp('begin_at', { withTimezone: true }),
+    endAt: timestamp('end_at', { withTimezone: true }),
+    policies: jsonb('policies').$type<Record<string, unknown>[]>().notNull(),
+    successCount: integer('success_count').notNull(),
+    failureCount: integer('failure_count').notNull(),
+    via: text('via').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('tls_reports_org_report').on(t.organization, t.reportId),
+    index('tls_reports_end').on(t.endAt),
+  ],
 )

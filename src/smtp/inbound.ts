@@ -12,9 +12,11 @@ import { hasFeature } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
 import { CATCH_ALL_KEYWORD, plusKeyword } from '../lib/plus.js'
 import { logTlsReport, parseTlsReport } from '../protocols/mta-sts.js'
+import { dmarcTotals, parseDmarcReport } from '../reports/dmarc.js'
 import type { AccountService } from '../services/accounts.js'
 import type { MessageStore } from '../services/messages.js'
 import { QuotaExceededError, type QuotaService } from '../services/quota.js'
+import type { ReportService } from '../services/reports.js'
 import { evaluateRules, headerMap, type RuleMessage } from '../services/rules.js'
 import type { VacationService } from '../services/vacation.js'
 import { type ParsedMessage, parseMessage } from '../store/parse.js'
@@ -55,6 +57,10 @@ export interface InboundSmtpOptions {
   forwarding?: { forwarder: Forwarder; srs: Srs }
   /** Address whose mail is TLS reports (RFC 8460): parsed and logged, never stored. */
   tlsReportAddress?: string
+  /** Address whose mail is DMARC aggregate reports: parsed and stored, never delivered. */
+  dmarcReportAddress?: string
+  /** Where parsed TLS and DMARC reports are stored (the panel's report screen). */
+  reports?: ReportService
   /** Storage quotas: full mailboxes get 452 4.2.2 at RCPT, and a warning at 90%. */
   quota?: QuotaService
   /** Out-of-office replies (JMAP VacationResponse). */
@@ -159,9 +165,42 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
     return Srs.isSrs(local) && opts.forwarding.srs.reverse(local) !== null
   }
 
-  const reportSink = opts.tlsReportAddress?.toLowerCase()
-  const isReportSink = (address: string) =>
-    reportSink !== undefined && address.trim().toLowerCase() === reportSink
+  const tlsSink = opts.tlsReportAddress?.toLowerCase()
+  const dmarcSink = opts.dmarcReportAddress?.toLowerCase()
+  const sinkOf = (address: string): 'tls' | 'dmarc' | null => {
+    const a = address.trim().toLowerCase()
+    return a === tlsSink ? 'tls' : a === dmarcSink ? 'dmarc' : null
+  }
+  const isReportSink = (address: string) => sinkOf(address) !== null
+
+  async function readDmarcReports(raw: Buffer, session: SMTPServerSession): Promise<void> {
+    const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : ''
+    try {
+      const parsed = await simpleParser(raw)
+      const parts = parsed.attachments.filter(
+        (a) =>
+          /zip|gzip|xml|octet-stream/i.test(a.contentType) ||
+          /\.(xml|zip|gz)$/i.test(a.filename ?? ''),
+      )
+      if (parts.length === 0) throw new Error('no report attachment')
+      for (const part of parts) {
+        const report = parseDmarcReport(part.content)
+        const stored = (await opts.reports?.saveDmarc(report)) ?? false
+        const totals = dmarcTotals(report.records)
+        const fields = {
+          organization: report.organization,
+          report_id: report.reportId,
+          domain: report.domain,
+          ...totals,
+          stored,
+        }
+        if (totals.fail > 0) opts.logger.warn('dmarc report with failures', fields)
+        else opts.logger.info('dmarc report', fields)
+      }
+    } catch (err) {
+      opts.logger.warn('dmarc report unreadable', { session: session.id, from, error: String(err) })
+    }
+  }
 
   async function readTlsReports(raw: Buffer, session: SMTPServerSession): Promise<void> {
     try {
@@ -170,7 +209,13 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
         (a) => /tlsrpt|json|gzip/i.test(a.contentType) || /\.json(\.gz)?$/i.test(a.filename ?? ''),
       )
       if (parts.length === 0) throw new Error('no report attachment')
-      for (const part of parts) logTlsReport(opts.logger, parseTlsReport(part.content), 'mail')
+      for (const part of parts) {
+        const report = parseTlsReport(part.content)
+        logTlsReport(opts.logger, report, 'mail')
+        await opts.reports
+          ?.saveTls(report, 'mail')
+          .catch((err) => opts.logger.error('tls report not stored', { error: String(err) }))
+      }
     } catch (err) {
       opts.logger.warn('tls report unreadable', {
         via: 'mail',
@@ -258,6 +303,11 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
           if (opts.spam) raw = dropHeaderFields(raw, isSpamHeader)
           const auth = await authenticateMessage(raw, session)
           const verdict = auth?.verdict ?? { action: 'accept' as const }
+          // Sealed into an ARC set when the message is forwarded.
+          const arc =
+            auth?.result.arc && auth.result.arc.authResults
+              ? { authResults: auth.result.arc.authResults, cv: auth.result.arc.status.result }
+              : undefined
           if (auth) {
             opts.logger.info('smtp auth', {
               session: session.id,
@@ -304,10 +354,10 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
             }
           }
           for (const rcpt of session.envelope.rcptTo) {
-            if (isReportSink(rcpt.address)) {
-              await readTlsReports(raw, session)
-              continue
-            }
+            const sink = sinkOf(rcpt.address)
+            if (sink === 'tls') await readTlsReports(raw, session)
+            if (sink === 'dmarc') await readDmarcReports(raw, session)
+            if (sink) continue
             const found = await opts.accounts.findForDelivery(rcpt.address)
             if (!found && isSrsBounce(rcpt.address)) {
               // The forwarding target rejected after accepting. The outbound queue already
@@ -343,6 +393,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
                   previous: raw,
                   junk: false,
                   targets: rules.forwardTo,
+                  arc,
                 })
               }
             }
@@ -365,6 +416,7 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
                     raw: withTrace.subarray(withTrace.indexOf('\r\n') + 2),
                     previous: raw,
                     junk: junk || ruleJunk,
+                    arc,
                   })
                 : null
             if (fwd?.forwarded && !found.account.forwardKeepCopy) {

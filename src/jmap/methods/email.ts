@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, type SQL, sql } from 'drizzle-orm'
 import { type Addr, type Message, messageMailboxes, messages } from '../../db/schema.js'
+import { bodyMatches } from '../../services/search.js'
 import { accountOf, bool, getIds, propertyList, uint, utcDate, window } from '../args.js'
 import { invalidArguments, MethodError } from '../errors.js'
 import { asAddresses, headerProperty, parseHeaderProperty } from '../headers.js'
@@ -329,6 +330,10 @@ function condition(f: Record<string, unknown>): SQL {
     if (typeof v !== 'string') throw invalidArguments(`${name} must be a string`)
     return likeEscape(v)
   }
+  const rawText = (v: unknown, name: string) => {
+    if (typeof v !== 'string') throw invalidArguments(`${name} must be a string`)
+    return v
+  }
   for (const [key, v] of Object.entries(f)) {
     switch (key) {
       case 'inMailbox':
@@ -390,13 +395,12 @@ function condition(f: Record<string, unknown>): SQL {
         out.push(sql`coalesce(${messages.subject}, '') ilike ${text(v, key)}`)
         break
       case 'body':
-        // Only the preview is indexed for now; full-text search comes with a search index.
-        out.push(sql`${messages.preview} ilike ${text(v, key)}`)
+        out.push(bodyMatches(rawText(v, key)))
         break
       case 'text': {
         const p = text(v, key)
         out.push(
-          sql`(coalesce(${messages.subject}, '') ilike ${p} or ${messages.from}::text ilike ${p} or ${messages.to}::text ilike ${p} or ${messages.cc}::text ilike ${p} or ${messages.bcc}::text ilike ${p} or ${messages.preview} ilike ${p})`,
+          sql`(coalesce(${messages.subject}, '') ilike ${p} or ${messages.from}::text ilike ${p} or ${messages.to}::text ilike ${p} or ${messages.cc}::text ilike ${p} or ${messages.bcc}::text ilike ${p} or ${bodyMatches(rawText(v, key))})`,
         )
         break
       }

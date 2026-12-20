@@ -2,6 +2,7 @@ import type { App, MailAccount } from '../db/schema.js'
 import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import { domainOf } from '../services/domains.js'
+import type { ArcInput, ArcSealer } from './arc.js'
 import type { Srs } from './srs.js'
 
 /** Mail that already went through this many hops is not forwarded again (RFC 5321 6.3). */
@@ -27,6 +28,8 @@ export class Forwarder {
     private readonly queue: OutboundQueue,
     private readonly srs: Srs,
     private readonly logger: Logger,
+    /** Adds our ARC set; without it forwarded mail is not sealed. */
+    private readonly seal?: ArcSealer,
   ) {}
 
   /**
@@ -42,6 +45,8 @@ export class Forwarder {
     junk: boolean
     /** Instead of the account's forwarding addresses, e.g. a filter rule's. */
     targets?: string[]
+    /** Our authentication results, sealed into an ARC set when a sealer is configured. */
+    arc?: ArcInput
   }): Promise<ForwardOutcome> {
     const { app, account } = opts
     const targets = (opts.targets ?? account.forwardTo).filter(
@@ -62,14 +67,24 @@ export class Forwarder {
     const hops = lines.filter((l) => l.startsWith('received:')).length
     if (hops >= MAX_RECEIVED) return { forwarded: false, reason: 'too_many_hops' }
 
+    const domain = domainOf(account.address)
+    let raw = opts.raw
+    if (this.seal && opts.arc?.authResults) {
+      try {
+        raw = await this.seal(app, domain, raw, opts.arc)
+      } catch (err) {
+        // A missing seal only costs the next hop's trust; the copy still goes out.
+        this.logger.warn('arc seal failed', { account_id: account.id, error: String(err) })
+      }
+    }
     try {
       const res = await this.queue.enqueue({
         app,
         accountId: account.id,
         // The account's own domain: its SPF names our servers (custom domains too).
-        mailFrom: this.srs.forward(opts.sender, domainOf(account.address)),
+        mailFrom: this.srs.forward(opts.sender, domain),
         recipients: targets,
-        raw: opts.raw,
+        raw,
       })
       this.logger.info('forwarded', {
         account_id: account.id,

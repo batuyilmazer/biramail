@@ -125,6 +125,13 @@ const ConfigSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   /** ntfy server and topic for operator alerts. Unset: alerts are only logged. */
+  /** Telegram bot token (@BotFather) for operator alerts; goes with TELEGRAM_CHAT_ID. */
+  TELEGRAM_BOT_TOKEN: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.string().min(20).optional(),
+  ),
+  /** Chat id the alert bot posts to (your user id, or a group/channel id). */
+  TELEGRAM_CHAT_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   NTFY_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
   NTFY_TOPIC: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   NTFY_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
@@ -136,6 +143,22 @@ const ConfigSchema = z.object({
     .transform((v) => v === 'true'),
   /** Delete stored log events after this many days (0 keeps them). */
   LOG_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(30),
+  /** Add an ARC set (RFC 8617) to forwarded mail, signed with the domain's DKIM key. */
+  ARC_SEAL: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Daily housekeeping: change-log pruning, old JMAP uploads, unreferenced blobs. */
+  MAINTENANCE: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /** Prune JMAP/IMAP change-log rows older than this (clients offline longer resync). 0 keeps them. */
+  CHANGE_LOG_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
+  /** Forget JMAP uploads after this many hours (at least 1, per RFC 8620). */
+  JMAP_UPLOAD_RETENTION_HOURS: z.coerce.number().int().min(1).max(8760).default(24),
+  /** Unreferenced blobs younger than this are never deleted. */
+  BLOB_GC_GRACE_HOURS: z.coerce.number().int().min(1).max(8760).default(24),
   /** Message submission with STARTTLS (587 in production). 0 disables it. Needs SMTP_TLS_*. */
   SUBMISSION_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   /** Message submission with implicit TLS (465 in production). 0 disables it. Needs SMTP_TLS_*. */
@@ -195,6 +218,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(
       'Invalid configuration:\n  POP3_PORT/POP3S_PORT need SMTP_TLS_KEY_FILE and SMTP_TLS_CERT_FILE (passwords only over TLS)',
     )
+  }
+  if (Boolean(cfg.TELEGRAM_BOT_TOKEN) !== Boolean(cfg.TELEGRAM_CHAT_ID)) {
+    throw new Error('Invalid configuration:\n  TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID go together')
   }
   if (Boolean(cfg.NTFY_URL) !== Boolean(cfg.NTFY_TOPIC)) {
     throw new Error('Invalid configuration:\n  NTFY_URL and NTFY_TOPIC go together')

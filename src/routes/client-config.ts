@@ -10,6 +10,7 @@ import {
 } from '../protocols/client-config.js'
 import { logTlsReport, parseTlsReport, policyText, type StsPolicy } from '../protocols/mta-sts.js'
 import { appForDomain } from '../services/domains.js'
+import { ReportService } from '../services/reports.js'
 import type { AppEnv } from '../types.js'
 
 export interface ClientConfigRouteOptions {
@@ -39,6 +40,7 @@ const hostOf = (header: string | undefined) => (header ?? '').toLowerCase().repl
  */
 export function clientConfigRoutes(o: ClientConfigRouteOptions) {
   const r = new Hono<AppEnv>()
+  const reports = new ReportService(o.db)
   const served = async (domain: string) => (await appForDomain(o.db, domain)) !== null
 
   // Thunderbird (and K-9/Thunderbird Android, Evolution, ...): autoconfig.<domain>/mail/... or
@@ -102,7 +104,11 @@ export function clientConfigRoutes(o: ClientConfigRouteOptions) {
     const body = Buffer.from(await c.req.arrayBuffer())
     if (body.length > MAX_TLS_REPORT_BYTES) return c.text('Too large', 413)
     try {
-      logTlsReport(o.logger, parseTlsReport(body), 'https')
+      const report = parseTlsReport(body)
+      logTlsReport(o.logger, report, 'https')
+      await reports
+        .saveTls(report, 'https')
+        .catch((err) => o.logger.error('tls report not stored', { error: String(err) }))
     } catch (err) {
       o.logger.warn('tls report unreadable', { via: 'https', error: String(err) })
       return c.text('Bad report', 400)
