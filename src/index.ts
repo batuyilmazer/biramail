@@ -18,6 +18,7 @@ import { setBaseDomain } from './lib/base-domain.js'
 import { setBrandName } from './lib/brand.js'
 import { DMARC_REPORT_LOCAL_PART, TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
+import { serverErrorHandler } from './lib/net-errors.js'
 import { setAllowPrivateTargets } from './lib/safe-http.js'
 import { TlsFiles, waitForFiles } from './lib/tls-files.js'
 import { LogSink, teeLogger } from './logs/sink.js'
@@ -201,7 +202,7 @@ const smtp =
       })
     : null
 if (smtp) tlsFiles?.onChange((m) => smtp.updateSecureContext({ key: m.key, cert: m.cert }))
-smtp?.on('error', (err) => logger.error('smtp server error', { error: String(err) }))
+smtp?.on('error', serverErrorHandler('smtp', logger))
 smtp?.listen(config.SMTP_INBOUND_PORT, () =>
   logger.info('smtp listening', { port: config.SMTP_INBOUND_PORT }),
 )
@@ -232,7 +233,7 @@ const submissionServers = (
       },
     })
     tlsFiles?.onChange((m) => server.updateSecureContext({ key: m.key, cert: m.cert }))
-    server.on('error', (err) => logger.error('submission server error', { error: String(err) }))
+    server.on('error', serverErrorHandler('submission', logger))
     server.listen(port, () => logger.info('submission listening', { port, secure }))
     return server
   })
@@ -266,7 +267,7 @@ const imapServers = (
     if (server instanceof TlsServer) {
       tlsFiles?.onChange((m) => server.setSecureContext({ key: m.key, cert: m.cert }))
     }
-    server.on('error', (err) => logger.error('imap server error', { error: String(err) }))
+    server.on('error', serverErrorHandler('imap', logger))
     server.listen(port, () => logger.info('imap listening', { port, secure }))
     return server
   })
@@ -295,7 +296,7 @@ const pop3Servers = (
     if (server instanceof TlsServer) {
       tlsFiles?.onChange((m) => server.setSecureContext({ key: m.key, cert: m.cert }))
     }
-    server.on('error', (err) => logger.error('pop3 server error', { error: String(err) }))
+    server.on('error', serverErrorHandler('pop3', logger))
     server.listen(port, () => logger.info('pop3 listening', { port, secure }))
     return server
   })

@@ -48,7 +48,13 @@ an invalid signature.
 The old names `BiraMail` and `@birapizza/mail` still work in existing code; `BiraMail` is an alias
 of `Biramail`.
 
-Build: `npm run build:sdk` in the repository root (output in `sdk/dist`).
+Build from source: `npm run build:sdk` in the repository root (output in `sdk/dist`).
+
+## Releasing
+
+Bump `version` in `sdk/package.json`, merge it, then push a tag `sdk-v<version>` (for example
+`sdk-v0.2.0`). The `Publish SDK` workflow builds the package and publishes it to npm with
+provenance through npm trusted publishing (no token stored in the repository).
 
 ## License
 

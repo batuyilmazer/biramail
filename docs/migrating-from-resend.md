@@ -76,7 +76,7 @@ magic links, domains, webhooks and `verifyWebhook`. Errors come back as
 + const resend = new Biramail(process.env.BIRAMAIL_API_KEY!, { baseUrl: process.env.BIRAMAIL_BASE_URL })
 ```
 
-The SDK isn't on npm yet: build it with `npm run build:sdk` and depend on the `sdk/` folder.
+Install it with `npm install biramail` ([npm](https://www.npmjs.com/package/biramail)).
 
 ## Option C: plain HTTP
 

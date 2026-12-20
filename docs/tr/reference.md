@@ -295,7 +295,7 @@ gönderim yeniden denenmeden `failed` olur. Sunucu sahibi `WEBHOOK_ALLOW_PRIVATE
 
 ## SDK
 
-`sdk/` altında TypeScript istemcisi (`biramail`): gönderme, batch, durum, hesaplar,
+`sdk/` altında TypeScript istemcisi, npm'de `biramail` (`npm install biramail`): gönderme, batch, durum, hesaplar,
 webhook yönetimi ve `verifyWebhook`. Ayrıntılar: [sdk/README.md](../../sdk/README.md).
 
 ## JMAP (masaüstü uygulaması ve webmail)
