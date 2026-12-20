@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every few minutes from cron: alerts via ntfy when the biramail stack is not
+# Every few minutes from cron: alerts (Telegram/ntfy) when the biramail stack is not
 # healthy (a container down or unhealthy, or the public /health/ready failing),
 # and once more when it recovers. A state file keeps it from repeating the
 # same alert on every run; a still-broken stack is reminded about every hour.

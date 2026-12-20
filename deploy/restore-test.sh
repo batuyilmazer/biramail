@@ -2,7 +2,7 @@
 # Proves the newest backup can be restored: loads its dump into a throwaway
 # PostgreSQL container (no network, removed afterwards), checks that the schema
 # and row counts look right, and that every blob the restored rows reference is
-# in the blob mirror with a matching SHA-256. Weekly from cron; alerts via ntfy.
+# in the blob mirror with a matching SHA-256. Weekly from cron; alerts via Telegram/ntfy.
 set -eu
 
 BACKUP_DIR=${BACKUP_DIR:-/server/backups/biramail}

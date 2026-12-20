@@ -12,7 +12,7 @@
 # mirror instead of into every snapshot. The database is dumped first and the
 # blobs copied afterwards: every blob a dumped row points to already exists.
 # Snapshots older than KEEP_DAYS are deleted; blobs are never deleted from the
-# mirror. Any failure is pushed to ntfy (NTFY_* from app.env) and exits non-zero.
+# mirror. Any failure is sent as an alert (Telegram/ntfy from app.env) and exits non-zero.
 # Afterwards offsite.sh copies new files to Cloudflare R2 when offsite.env exists.
 set -eu
 
