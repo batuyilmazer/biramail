@@ -276,6 +276,212 @@ function managerTools(scope: 'admin' | 'guest') {
   return tools
 }
 
+const TEXT_TYPES = /^(text\/|application\/(json|xml|csv|x-yaml|yaml)\b)/i
+/** Attachments larger than this are not inlined into a tool result. */
+const MAX_TOOL_ATTACHMENT = 5 * 1024 * 1024
+
+const attachmentInput = z.object({
+  filename: z.string().min(1).max(255),
+  content: z.string().describe('Base64 file content'),
+  content_type: z.string().max(255).optional(),
+})
+const addresses = z.array(z.string().max(320)).max(50)
+
+/**
+ * Mail-client tools on mailboxes: search and read, threads, attachments, flags and folders,
+ * reply, forward and drafts. With `accountId` every tool works on that one mailbox (a mailbox
+ * grant) and takes no `account_id`.
+ */
+export function mailTools(opts: { accountId?: string } = {}) {
+  const fixed = opts.accountId
+  const base = fixed
+    ? z.object({})
+    : z.object({ account_id: uuid.describe('The mailbox (account) id, see list_accounts') })
+  const acct = (a: object) => `/accounts/${fixed ?? (a as { account_id?: string }).account_id}`
+  const strip = (a: object) => {
+    const { account_id: _ignored, ...rest } = a as Record<string, unknown>
+    return rest
+  }
+  const mailbox = z
+    .string()
+    .max(64)
+    .describe('Mailbox role (inbox, sent, drafts, junk, trash, archive), name or id')
+  const body = {
+    text: z.string().optional().describe('Plain text body'),
+    html: z.string().optional(),
+    attachments: z.array(attachmentInput).max(20).optional(),
+  }
+  const mode = z
+    .enum(['send', 'draft'])
+    .default('send')
+    .describe('send it now, or only save it in Drafts for a person to review')
+
+  return {
+    list_mailboxes: define({
+      description: 'Folders of the mailbox with total and unread counts.',
+      input: base,
+      readOnly: true,
+      run: (a, call) => call('GET', `${acct(a)}/mailboxes`),
+    }),
+    list_messages: define({
+      description:
+        'Messages, newest first, with sender, subject, preview and keywords ($seen = read, ' +
+        '$flagged = starred). Filter by mailbox and search with q (subject, addresses and body; ' +
+        'every word must match). Page with next_cursor.',
+      input: base.extend({
+        mailbox: mailbox.optional(),
+        q: z.string().min(1).max(200).optional().describe('Search words'),
+        limit: z.number().int().min(1).max(100).default(20),
+        cursor: z.string().max(200).optional(),
+      }),
+      readOnly: true,
+      run: (a, call) => call('GET', `${acct(a)}/messages${qs(strip(a))}`),
+    }),
+    get_message: define({
+      description: 'One message with its text and html body and attachment list.',
+      input: base.extend({ message_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `${acct(a)}/messages/${a.message_id}`),
+    }),
+    get_thread: define({
+      description: 'The whole conversation of a message (thread_id), oldest first, with text.',
+      input: base.extend({ thread_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `${acct(a)}/threads/${a.thread_id}`),
+    }),
+    get_attachment: define({
+      description:
+        "An attachment by its position in get_message's attachments (from 0). Text files come " +
+        'back as text, others as base64 (up to 5 MB).',
+      input: base.extend({ message_id: uuid, index: z.number().int().min(0).max(999) }),
+      readOnly: true,
+      run: async (a, call) => {
+        const r = await call(
+          'GET',
+          `${acct(a)}/messages/${a.message_id}/attachments/${a.index}?encoding=base64`,
+        )
+        if (!r.ok) return r
+        const att = r.body as {
+          filename: string
+          content_type: string
+          size: number
+          content: string
+        }
+        if (att.size > MAX_TOOL_ATTACHMENT) {
+          const { content: _c, ...meta } = att
+          return {
+            ok: false,
+            status: 413,
+            body: { error: { code: 'too_large', message: 'Attachment is over 5 MB' }, ...meta },
+          }
+        }
+        if (TEXT_TYPES.test(att.content_type)) {
+          const { content, ...meta } = att
+          return { ...r, body: { ...meta, text: Buffer.from(content, 'base64').toString('utf8') } }
+        }
+        return r
+      },
+    }),
+    update_message: define({
+      description: 'Mark read or unread, star or unstar, or move a message to another mailbox.',
+      input: base.extend({
+        message_id: uuid,
+        seen: z.boolean().optional(),
+        flagged: z.boolean().optional(),
+        move_to: mailbox.optional(),
+      }),
+      run: async (a, call) => {
+        const path = `${acct(a)}/messages/${a.message_id}`
+        const cur = await call('GET', path)
+        if (!cur.ok) return cur
+        const msg = (cur.body as { message: { keywords: string[] } }).message
+        const kw = new Set(msg.keywords)
+        for (const [flag, on] of [
+          ['$seen', a.seen],
+          ['$flagged', a.flagged],
+        ] as const) {
+          if (on === true) kw.add(flag)
+          if (on === false) kw.delete(flag)
+        }
+        const patch: { keywords: string[]; mailbox_ids?: string[] } = { keywords: [...kw] }
+        if (a.move_to) {
+          const boxes = await call('GET', `${acct(a)}/mailboxes`)
+          if (!boxes.ok) return boxes
+          const want = a.move_to.toLowerCase()
+          const list = (
+            boxes.body as { mailboxes: { id: string; name: string; role: string | null }[] }
+          ).mailboxes
+          const box = list.find(
+            (b) => b.id === a.move_to || b.role === want || b.name.toLowerCase() === want,
+          )
+          if (!box) {
+            return {
+              ok: false,
+              status: 404,
+              body: { error: { code: 'not_found', message: `No mailbox ${a.move_to}` } },
+            }
+          }
+          patch.mailbox_ids = [box.id]
+        }
+        return call('PATCH', path, patch)
+      },
+    }),
+    delete_message: define({
+      description: 'Delete a message permanently (move_to trash with update_message is undoable).',
+      input: base.extend({ message_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `${acct(a)}/messages/${a.message_id}`),
+    }),
+    reply_message: define({
+      description:
+        'Reply from this mailbox: Re: subject and threading headers are set, the original is ' +
+        'quoted below text. reply_all also answers the other To and Cc recipients.',
+      input: base.extend({
+        message_id: uuid,
+        ...body,
+        reply_all: z.boolean().default(false),
+        quote: z.boolean().default(true),
+        mode,
+      }),
+      run: ({ message_id, ...a }, call) =>
+        call('POST', `${acct(a)}/messages/${message_id}/reply`, strip(a)),
+    }),
+    forward_message: define({
+      description: 'Forward a message (the original is attached) with an optional note.',
+      input: base.extend({
+        message_id: uuid,
+        to: addresses.min(1),
+        cc: addresses.optional(),
+        bcc: addresses.optional(),
+        ...body,
+        mode,
+      }),
+      run: ({ message_id, ...a }, call) =>
+        call('POST', `${acct(a)}/messages/${message_id}/forward`, strip(a)),
+    }),
+    create_draft: define({
+      description:
+        'Save a new message in Drafts (it is not sent). Recipients may be empty; ' +
+        'in_reply_to_id makes it a reply in that thread.',
+      input: base.extend({
+        to: addresses.default([]),
+        cc: addresses.optional(),
+        bcc: addresses.optional(),
+        subject: z.string().max(998).default(''),
+        ...body,
+        in_reply_to_id: uuid.optional(),
+      }),
+      run: (a, call) => call('POST', `${acct(a)}/drafts`, strip(a)),
+    }),
+    send_draft: define({
+      description: 'Send a draft from Drafts and remove it there.',
+      input: base.extend({ message_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('POST', `${acct(a)}/drafts/${a.message_id}/send`),
+    }),
+  }
+}
+
 /** Tools for one app's code (API key): what the /v1 API does. */
 function appTools() {
   return {
@@ -383,26 +589,7 @@ function appTools() {
       destructive: true,
       run: (a, call) => call('DELETE', `/accounts/${a.account_id}`),
     }),
-    list_messages: define({
-      description: "Messages in an account's mailbox (default inbox), newest first.",
-      input: z.object({
-        account_id: uuid,
-        mailbox: z
-          .string()
-          .max(64)
-          .optional()
-          .describe('Mailbox role or name, e.g. inbox, sent, junk'),
-        limit: z.number().int().min(1).max(100).default(20),
-      }),
-      readOnly: true,
-      run: ({ account_id, ...q }, call) => call('GET', `/accounts/${account_id}/messages${qs(q)}`),
-    }),
-    get_message: define({
-      description: 'One message with its text and html body.',
-      input: z.object({ account_id: uuid, message_id: uuid }),
-      readOnly: true,
-      run: (a, call) => call('GET', `/accounts/${a.account_id}/messages/${a.message_id}`),
-    }),
+    ...mailTools(),
     list_domains: define({
       description: "The app's own domains.",
       input: z.object({}),

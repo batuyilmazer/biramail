@@ -221,6 +221,14 @@ export function v1MessageRoutes(
       const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
       const message = await store.get(account.id, id(c.req.param('messageId')))
       const a = await actions.attachment(message, index(c.req.param('index')))
+      if (c.req.query('encoding') === 'base64') {
+        return c.json({
+          filename: a.filename,
+          content_type: a.contentType,
+          size: a.content.length,
+          content: a.content.toString('base64'),
+        })
+      }
       const name = encodeURIComponent(a.filename)
       return c.body(new Uint8Array(a.content), 200, {
         'content-type': a.contentType,
