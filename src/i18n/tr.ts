@@ -708,8 +708,8 @@ export const TR: Record<string, string> = {
   'Administrator or developer? Sign in to the console to grant access to apps. If you sign in with an email link, reload this page afterwards.':
     'Yönetici ya da geliştirici misin? Uygulamalara erişim vermek için konsola giriş yap. E-posta bağlantısıyla giriş yaparsan sonra bu sayfayı yenile.',
   'Only this mailbox:': 'Yalnız bu kutu:',
-  'Full access gives no mail tools: to let an AI read mail, pick one app or one mailbox.':
-    "Tam erişim mail araçlarını içermez: AI'nın mail okuması için bir uygulama ya da bir kutu seç.",
+  'Selecting one app allows sending mail. Selecting one mailbox lets you choose whether to allow sending. Full access includes no mail tools.':
+    'Tek bir uygulama seçersen mail gönderimine izin verirsin. Tek bir posta kutusu seçersen gönderim iznini sen belirlersin. Tam erişim mail araçlarını içermez.',
   'Too many wrong passwords. Try again in 15 minutes.':
     'Çok fazla yanlış şifre. 15 dakika sonra tekrar dene.',
   'This mailbox cannot be connected.': 'Bu kutu bağlanamıyor.',
