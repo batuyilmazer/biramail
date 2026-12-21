@@ -141,6 +141,6 @@ describe('MCP mail tools', () => {
       message_id: draft.id,
     })
     expect(sent.isError).toBeFalsy()
-    expect((sent.structuredContent?.sent as { id: string }).id).toBeTruthy()
+    expect(sent.structuredContent?.sent).toMatchObject({ id: expect.any(String) })
   })
 })
