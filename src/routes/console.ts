@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { z } from 'zod'
 import { loginHtml, PANEL_CSS, PANEL_JS, panelHtml } from '../admin/assets.js'
-import { PREVIEW_CSP, PREVIEW_HTML, PREVIEW_JS } from '../admin/audience-ui.js'
+import { PREVIEW_CSP, PREVIEW_HTML, PREVIEW_JS } from '../admin/campaign-pages.js'
 import {
   ADMIN_COOKIE,
   type AdminSessions,
