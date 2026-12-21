@@ -22,6 +22,8 @@ async function connect(token: string) {
 type CallResult = { structuredContent?: Record<string, unknown>; isError?: boolean }
 const call = async (client: Client, name: string, args: Record<string, unknown> = {}) =>
   (await client.callTool({ name, arguments: args })) as CallResult
+const ids = (r: CallResult) =>
+  ((r.structuredContent?.messages ?? []) as { id: string }[]).map((m) => m.id)
 
 const ALI = 'ali@shop.mail.example.test'
 const eml = (id: string, subject: string, attachment?: string) =>
@@ -151,7 +153,7 @@ describe('MCP mail tools', () => {
     await new Promise((r) => setTimeout(r, 20))
     const b = await s.put(eml('e@x', 'New'))
     const since = await call(s.client, 'list_messages', { account_id: s.account.id, since: cut })
-    expect((since.structuredContent?.messages as { id: string }[]).map((m) => m.id)).toEqual([b.id])
+    expect(ids(since)).toEqual([b.id])
 
     await call(s.client, 'update_message', {
       account_id: s.account.id,
@@ -160,23 +162,19 @@ describe('MCP mail tools', () => {
       add_labels: ['Needs-Reply'],
     })
     const unread = await call(s.client, 'list_messages', { account_id: s.account.id, unread: true })
-    expect((unread.structuredContent?.messages as { id: string }[]).map((m) => m.id)).toEqual([
-      b.id,
-    ])
+    expect(ids(unread)).toEqual([b.id])
     const labelled = await call(s.client, 'list_messages', {
       account_id: s.account.id,
       label: 'needs-reply',
     })
-    expect((labelled.structuredContent?.messages as { id: string }[]).map((m) => m.id)).toEqual([
-      a.id,
-    ])
+    expect(ids(labelled)).toEqual([a.id])
 
     const removed = await call(s.client, 'update_message', {
       account_id: s.account.id,
       message_id: a.id,
       remove_labels: ['needs-reply'],
     })
-    const kw = (removed.structuredContent?.message as { keywords: string[] }).keywords
+    const kw = (removed.structuredContent?.message as { keywords: string[] } | undefined)?.keywords
     expect(kw).toEqual(['$seen'])
   })
 })
