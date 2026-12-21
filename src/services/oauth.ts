@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { and, desc, eq, isNotNull, isNull, lt, or } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   apps,
+  mailAccounts,
   type OAuthClient,
   type OAuthGrant,
   oauthClients,
@@ -109,9 +110,19 @@ export const fetchClientMetadata: FetchMetadata = async (url) => {
 }
 
 export interface GrantOwner {
-  role: 'admin' | 'guest'
+  /** `mailbox`: the mailbox's owner, who signed in with its address and password. */
+  role: 'admin' | 'guest' | 'mailbox'
   passId?: string
 }
+
+/** A grant on one mailbox: which one, and whether the AI may send (decision A3). */
+export interface MailboxScope {
+  accountId: string
+  canSend: boolean
+  sendLimit?: number
+}
+
+export const DEFAULT_AI_SEND_LIMIT = 50
 
 export interface TokenSet {
   access_token: string
@@ -124,9 +135,10 @@ export interface TokenSet {
 /** Who a valid access token acts as. */
 export interface OAuthSubject {
   grant: OAuthGrant
-  role: 'admin' | 'guest'
+  role: 'admin' | 'guest' | 'mailbox'
   passId: string | null
   appId: string | null
+  accountId: string | null
 }
 
 /**
@@ -197,15 +209,30 @@ export class OAuthService {
     codeChallenge: string
     owner: GrantOwner
     appId?: string | null
+    mailbox?: MailboxScope | null
   }): Promise<string> {
     const code = randomBase62(43)
+    let appId = input.appId ?? null
+    if (input.mailbox) {
+      const [account] = await this.db
+        .select({ appId: mailAccounts.appId })
+        .from(mailAccounts)
+        .where(eq(mailAccounts.id, input.mailbox.accountId))
+      if (!account) throw new Error('mailbox not found')
+      appId = account.appId
+    } else if (input.owner.role === 'mailbox') {
+      throw new Error('mailbox grants need a mailbox')
+    }
     await this.db.insert(oauthGrants).values({
       clientId: input.client.id,
       clientName: input.client.name,
       redirectUri: input.redirectUri,
       role: input.owner.role,
       passId: input.owner.role === 'guest' ? (input.owner.passId ?? null) : null,
-      appId: input.appId ?? null,
+      appId,
+      accountId: input.mailbox?.accountId ?? null,
+      canSend: input.mailbox?.canSend ?? false,
+      sendLimit: input.mailbox?.sendLimit ?? DEFAULT_AI_SEND_LIMIT,
       codeHash: sha256Hex(code),
       codeChallenge: input.codeChallenge,
       codeExpiresAt: new Date(Date.now() + CODE_TTL_MS),
@@ -288,6 +315,17 @@ export class OAuthService {
 
   /** The admin still exists by definition; a guest's pass must be usable and own the app. */
   private async ownerValid(grant: OAuthGrant): Promise<boolean> {
+    if (grant.accountId) {
+      // The mailbox (and with it the app) must still exist and belong together.
+      const [account] = await this.db
+        .select({ appId: mailAccounts.appId })
+        .from(mailAccounts)
+        .where(eq(mailAccounts.id, grant.accountId))
+      if (!account || account.appId !== grant.appId) return false
+      if (grant.role === 'mailbox') return true
+    } else if (grant.role === 'mailbox') {
+      return false
+    }
     if (grant.role === 'admin') {
       if (!grant.appId) return true
       const [app] = await this.db.select({ id: apps.id }).from(apps).where(eq(apps.id, grant.appId))
@@ -322,10 +360,33 @@ export class OAuthService {
     }
     return {
       grant,
-      role: grant.role as 'admin' | 'guest',
+      role: grant.role as OAuthSubject['role'],
       passId: grant.passId,
       appId: grant.appId,
+      accountId: grant.accountId,
     }
+  }
+
+  /**
+   * Counts one AI send against a mailbox grant's daily limit (UTC days). False when the grant may
+   * not send or the limit is reached.
+   */
+  async takeSend(grantId: string): Promise<boolean> {
+    const rows = await this.db.execute(sql`
+      update ${oauthGrants}
+      set sends_count = case when sends_day = (now() at time zone 'UTC')::date then sends_count + 1 else 1 end,
+          sends_day = (now() at time zone 'UTC')::date
+      where id = ${grantId} and can_send
+        and (sends_day is distinct from (now() at time zone 'UTC')::date or sends_count < send_limit)
+      returning id`)
+    return rows.length > 0
+  }
+
+  /** Gives back a send that failed before it was queued. */
+  async returnSend(grantId: string): Promise<void> {
+    await this.db.execute(sql`
+      update ${oauthGrants} set sends_count = greatest(sends_count - 1, 0)
+      where id = ${grantId} and sends_day = (now() at time zone 'UTC')::date`)
   }
 
   /** RFC 7009: revokes the grant behind an access or refresh token; unknown tokens are ignored. */
@@ -399,6 +460,9 @@ export function serializeGrant(g: OAuthGrant) {
     role: g.role,
     pass_id: g.passId,
     app_id: g.appId,
+    account_id: g.accountId,
+    can_send: g.canSend,
+    send_limit: g.sendLimit,
     last_used_at: g.lastUsedAt?.toISOString() ?? null,
     created_at: g.createdAt.toISOString(),
   }

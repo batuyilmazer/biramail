@@ -6,8 +6,18 @@ import { createPassSchema, updatePassSchema } from '../services/passes.js'
 import { setupInputSchema } from '../services/setup.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
 
-/** Who is connected: the admin, a guest (pass holder) or one app (its API key). */
-export type McpScope = 'admin' | 'guest' | 'app'
+/** Who is connected: the admin, a guest (pass holder), one app (its API key) or one mailbox. */
+export type McpScope = 'admin' | 'guest' | 'app' | 'mailbox'
+
+/** A mailbox grant: the mailbox, and whether (and how much) the AI may send. */
+export interface MailboxGrant {
+  accountId: string
+  canSend: boolean
+  /** Counts one send against the daily limit; false when the limit is reached. */
+  takeSend: () => Promise<boolean>
+  /** Gives a counted send back when it failed. */
+  returnSend: () => Promise<void>
+}
 
 /** Calls the service's own HTTP API as the connected identity. */
 export type ApiCall = (
@@ -292,8 +302,36 @@ const addresses = z.array(z.string().max(320)).max(50)
  * reply, forward and drafts. With `accountId` every tool works on that one mailbox (a mailbox
  * grant) and takes no `account_id`.
  */
-export function mailTools(opts: { accountId?: string } = {}) {
-  const fixed = opts.accountId
+export function mailTools(opts: { accountId?: string; grant?: MailboxGrant } = {}) {
+  const grant = opts.grant
+  const fixed = grant?.accountId ?? opts.accountId
+  /** Mailbox grants without send permission only save drafts. */
+  const draftsOnly = Boolean(grant && !grant.canSend)
+  const limited = <A extends object>(
+    run: (a: A, call: ApiCall) => ReturnType<ApiCall>,
+    sends: (a: object) => boolean = () => true,
+  ) =>
+    grant?.canSend
+      ? async (a: A, call: ApiCall) => {
+          if (!sends(a)) return run(a, call)
+          if (!(await grant.takeSend())) {
+            return {
+              ok: false,
+              status: 429,
+              body: {
+                error: {
+                  code: 'ai_send_limit',
+                  message:
+                    'The daily send limit of this connection is reached. Save a draft instead.',
+                },
+              },
+            }
+          }
+          const r = await run(a, call)
+          if (!r.ok) await grant.returnSend()
+          return r
+        }
+      : run
   const base = fixed
     ? z.object({})
     : z.object({ account_id: uuid.describe('The mailbox (account) id, see list_accounts') })
@@ -311,10 +349,16 @@ export function mailTools(opts: { accountId?: string } = {}) {
     html: z.string().optional(),
     attachments: z.array(attachmentInput).max(20).optional(),
   }
-  const mode = z
-    .enum(['send', 'draft'])
-    .default('send')
-    .describe('send it now, or only save it in Drafts for a person to review')
+  const mode = draftsOnly
+    ? z
+        .enum(['draft'])
+        .default('draft')
+        .describe('This connection may not send: the message is saved in Drafts')
+    : z
+        .enum(['send', 'draft'])
+        .default('send')
+        .describe('send it now, or only save it in Drafts for a person to review')
+  const isSend = (a: object) => (a as { mode?: string }).mode !== 'draft'
 
   return {
     list_mailboxes: define({
@@ -443,8 +487,11 @@ export function mailTools(opts: { accountId?: string } = {}) {
         quote: z.boolean().default(true),
         mode,
       }),
-      run: ({ message_id, ...a }, call) =>
-        call('POST', `${acct(a)}/messages/${message_id}/reply`, strip(a)),
+      run: limited(
+        ({ message_id, ...a }, call) =>
+          call('POST', `${acct(a)}/messages/${message_id}/reply`, strip(a)),
+        isSend,
+      ),
     }),
     forward_message: define({
       description: 'Forward a message (the original is attached) with an optional note.',
@@ -456,8 +503,11 @@ export function mailTools(opts: { accountId?: string } = {}) {
         ...body,
         mode,
       }),
-      run: ({ message_id, ...a }, call) =>
-        call('POST', `${acct(a)}/messages/${message_id}/forward`, strip(a)),
+      run: limited(
+        ({ message_id, ...a }, call) =>
+          call('POST', `${acct(a)}/messages/${message_id}/forward`, strip(a)),
+        isSend,
+      ),
     }),
     create_draft: define({
       description:
@@ -473,12 +523,55 @@ export function mailTools(opts: { accountId?: string } = {}) {
       }),
       run: (a, call) => call('POST', `${acct(a)}/drafts`, strip(a)),
     }),
-    send_draft: define({
-      description: 'Send a draft from Drafts and remove it there.',
-      input: base.extend({ message_id: uuid }),
-      destructive: true,
-      run: (a, call) => call('POST', `${acct(a)}/drafts/${a.message_id}/send`),
+    ...(draftsOnly
+      ? {}
+      : {
+          send_draft: define({
+            description: 'Send a draft from Drafts and remove it there.',
+            input: base.extend({ message_id: uuid }),
+            destructive: true,
+            run: limited((a, call) => call('POST', `${acct(a)}/drafts/${a.message_id}/send`)),
+          }),
+        }),
+    ...(grant?.canSend
+      ? {
+          send_message: define({
+            description: 'Send a new message from this mailbox (counts against the daily limit).',
+            input: z.object({
+              to: addresses.min(1),
+              cc: addresses.optional(),
+              bcc: addresses.optional(),
+              subject: z.string().max(998),
+              ...body,
+            }),
+            destructive: true,
+            run: limited(async (a, call) => {
+              const me = await call('GET', acct(a))
+              if (!me.ok) return me
+              const { address, display_name } = (
+                me.body as { account: { address: string; display_name: string | null } }
+              ).account
+              const from = display_name
+                ? `"${display_name.replace(/["\\]/g, '')}" <${address}>`
+                : address
+              return call('POST', '/emails', { from, ...a })
+            }),
+          }),
+        }
+      : {}),
+  }
+}
+
+/** Tools of a mailbox grant: that mailbox's mail, nothing else of the app. */
+function mailboxTools(grant: MailboxGrant) {
+  return {
+    get_mailbox: define({
+      description: 'The connected mailbox: address, name, quota and settings.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', `/accounts/${grant.accountId}`),
     }),
+    ...mailTools({ grant }),
   }
 }
 
@@ -849,10 +942,19 @@ function audienceTools() {
 }
 
 /** Registers the scope's tools; each calls the HTTP API as the connected identity. */
-export function registerTools(server: McpServer, scope: McpScope, call: ApiCall): void {
-  const tools: Record<string, ToolDef<z.ZodObject>> = scope === 'app'
-    ? appTools()
-    : managerTools(scope)
+export function registerTools(
+  server: McpServer,
+  scope: McpScope,
+  call: ApiCall,
+  grant?: MailboxGrant,
+): void {
+  const tools: Record<string, ToolDef<z.ZodObject>> = scope === 'mailbox' && grant
+    ? mailboxTools(grant)
+    : scope === 'app'
+      ? appTools()
+      : scope === 'mailbox'
+        ? {}
+        : managerTools(scope)
   for (const [name, t] of Object.entries(tools)) {
     server.registerTool(
       name,
