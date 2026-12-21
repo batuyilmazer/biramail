@@ -288,6 +288,13 @@
       "when": 1797870667389,
       "tag": "0040_agent_mailboxes",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797877567439,
+      "tag": "0041_scope_mailbox_credentials",
+      "breakpoints": true
     }
   ]
 }

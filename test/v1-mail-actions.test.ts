@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { outboundMessages, outboundRecipients } from '../src/db/schema.js'
 import { prefixSubject } from '../src/services/mail-actions.js'
@@ -218,6 +218,36 @@ describe('forward and drafts', () => {
     const id = (await sent.json()).sent.id
     expect(await recipientsOf(id)).toEqual(['a@example.com', 'gizli@example.com'])
     expect(await rawOf(id)).not.toContain('gizli@')
+  })
+
+  it('queues a draft only once across concurrent sends and retries', async () => {
+    const s = await setup()
+    const { draft } = await (
+      await s.call('POST', '/drafts', { to: ['a@example.com'], text: 'once' })
+    ).json()
+    const send = () => s.call('POST', `/drafts/${draft.id}/send`)
+    const results = await Promise.all([send(), send()])
+    expect(results.map((r) => r.status).sort()).toEqual([201, 404])
+    expect((await send()).status).toBe(404)
+    expect(await t.db.select().from(outboundMessages)).toHaveLength(1)
+  })
+
+  it('keeps the draft if the queue insert fails', async () => {
+    const s = await setup()
+    const { draft } = await (
+      await s.call('POST', '/drafts', { to: ['a@example.com'], text: 'retry' })
+    ).json()
+    const send = () => s.call('POST', `/drafts/${draft.id}/send`)
+    await t.db.execute(
+      sql`ALTER TABLE outbound_messages ADD CONSTRAINT test_fail_insert CHECK (false) NOT VALID`,
+    )
+    try {
+      expect((await send()).status).toBe(500)
+    } finally {
+      await t.db.execute(sql`ALTER TABLE outbound_messages DROP CONSTRAINT test_fail_insert`)
+    }
+    expect((await send()).status).toBe(201)
+    expect(await t.db.select().from(outboundMessages)).toHaveLength(1)
   })
 
   it('only sends messages marked as drafts', async () => {

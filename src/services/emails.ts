@@ -327,13 +327,14 @@ export class EmailService {
   }
 
   /** Queues a built message and files a copy in the sender's Sent mailbox, if it is an account. */
-  async submit(app: App, email: BuiltEmail): Promise<OutboundMessage> {
+  async submit(app: App, email: BuiltEmail, draftId?: string): Promise<OutboundMessage> {
     const [account] = await this.db
       .select({ id: mailAccounts.id })
       .from(mailAccounts)
       .where(and(eq(mailAccounts.appId, app.id), eq(mailAccounts.address, email.mailFrom)))
     const { message } = await this.queue.enqueue({
       id: email.id,
+      draftId,
       app,
       accountId: account?.id ?? null,
       mailFrom: email.mailFrom,
@@ -363,8 +364,8 @@ export class EmailService {
     return message
   }
 
-  async send(app: App, input: SendEmailInput): Promise<OutboundMessage> {
-    return this.submit(app, await this.build(app, input))
+  async send(app: App, input: SendEmailInput, draftId?: string): Promise<OutboundMessage> {
+    return this.submit(app, await this.build(app, input), draftId)
   }
 
   /** All or nothing validation, then one queued message per entry. */
