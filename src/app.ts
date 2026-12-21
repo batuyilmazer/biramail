@@ -33,6 +33,7 @@ import { adminWarmupRoutes } from './routes/admin/warmup.js'
 import { clientConfigRoutes } from './routes/client-config.js'
 import { consoleRoutes, type LoginLinks } from './routes/console.js'
 import { consoleApiRoutes } from './routes/console-api.js'
+import { mountDav } from './routes/dav.js'
 import { jmapRoutes } from './routes/jmap.js'
 import { consoleOAuthRoutes, oauthRoutes } from './routes/oauth.js'
 import { subscribeRoutes } from './routes/subscribe.js'
@@ -482,15 +483,20 @@ export function createApp({
   app.route('/v1/catch-all', catchAllRoutes)
   app.route('/v1/warmup', v1WarmupRoutes(warmup, config.BASE_DOMAIN_APP))
 
-  const jmap = jmapRoutes({
-    db,
-    store,
-    blobs,
-    logger,
-    queue,
-    listen,
-    maxMessageBytes: config.MAX_MESSAGE_BYTES,
-  })
+  const auth = new AccountAuthenticator(db)
+  mountDav(app, db, auth, accounts)
+  const jmap = jmapRoutes(
+    {
+      db,
+      store,
+      blobs,
+      logger,
+      queue,
+      listen,
+      maxMessageBytes: config.MAX_MESSAGE_BYTES,
+    },
+    auth,
+  )
   // JMAP service discovery (RFC 8620 section 2.2). Answered directly instead of with a
   // redirect: browsers refuse to follow a redirect on a CORS preflight, and web clients
   // (Bulwark) send Authorization from another origin.

@@ -30,10 +30,12 @@ export const APP_FEATURES = [
   'custom_domains',
   'catch_all',
   'audiences',
+  'calendars',
+  'contacts',
 ] as const
 
 /** Features that stay off until they are turned on explicitly. */
-const DEFAULT_OFF: ReadonlySet<string> = new Set(['catch_all'])
+const DEFAULT_OFF: ReadonlySet<string> = new Set(['catch_all', 'calendars', 'contacts'])
 /** Also off by default in apps opened with a guest pass. */
 const DEFAULT_OFF_FOR_GUESTS: ReadonlySet<string> = new Set(['audiences'])
 
@@ -52,6 +54,8 @@ export const featurePatchSchema = z
     webhooks: z.boolean().optional(),
     custom_domains: z.boolean().optional(),
     catch_all: z.boolean().optional(),
+    calendars: z.boolean().optional(),
+    contacts: z.boolean().optional(),
     audiences: z.boolean().optional(),
   } satisfies Record<AppFeature, z.ZodOptional<z.ZodBoolean>>)
   .strict()

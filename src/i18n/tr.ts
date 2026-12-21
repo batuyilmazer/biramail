@@ -3,6 +3,21 @@
  * pages share this table; missing keys fall back to English.
  */
 export const TR: Record<string, string> = {
+  Custom: 'Özel',
+  Emails: 'E-postalar',
+  'Audience contacts': 'Kitle kişileri',
+  Read: 'Okuma',
+  Write: 'Yazma',
+  'Send mail': 'Mail gönderimi',
+  'Change password': 'Şifre değiştir',
+  Domains: 'Alan adları',
+  Calendars: 'Takvimler',
+  'Personal contacts': 'Kişiler',
+  'Full access': 'Tam erişim',
+  'Send only': 'Mail gönderimi',
+  'Read only': 'Salt okuma',
+  'Customize permissions': 'İzinleri özelleştir',
+  Permissions: 'İzinler',
   ' (app default)': ' (uygulama varsayılanı)',
   ' (no copy)': ' (kopya yok)',
   ' (optional)': ' (isteğe bağlı)',

@@ -264,6 +264,8 @@ async function pageApps() {
       e.preventDefault()
       const r = await api('POST', '/apps', { slug: slug.value.trim(), name: name.value.trim() })
       appsCache = null
+      const initial = await api('POST', '/apps/' + r.app.id + '/keys', {name:'default'})
+      initialKey = { id:r.app.id, key:initial.api_key.key }
       location.hash = '#/apps/' + r.app.id
     } }, h('label', {}, t('New app'), slug), h('label', {}, ' ', name), h('button', {}, t('Create'))) : '',
     table(['Slug', t('Name'), t('Domain'), t('Status'), t('Daily limit'), t('Created')], list.map((a) =>
@@ -283,7 +285,7 @@ const FEATURE_LABELS = {
   templates: t('Templates'),
   webhooks: 'Webhooks',
   custom_domains: t('Custom domains'),
-  catch_all: 'Catch-all',
+  calendars:t('Calendars'),contacts:t('Personal contacts'),catch_all: 'Catch-all',
   audiences: t('Contacts and broadcasts'),
 }
 
@@ -342,16 +344,28 @@ function featuresForm(a, reload) {
   )
 }
 
+let initialKey
 async function pageApp(id) {
-  const [{ app: a }, { api_keys: keys }, { records }] = await Promise.all([
+  const [{ app: a }, { api_keys: keys, presets }, { records }] = await Promise.all([
     api('GET', '/apps/' + id), api('GET', '/apps/' + id + '/keys'), api('GET', '/apps/' + id + '/dns'),
   ])
   await apps()
   const reload = () => pageApp(id)
   const limit = h('input', { type: 'number', min: 0, value: a.daily_send_limit })
   const share = h('input', { type: 'number', min: 0, max: 100, value: a.broadcast_share })
+  const labels = { ...FEATURE_LABELS, accounts:t('Accounts'),messages:t('Messages'),contacts:t('Audience contacts'),addressbooks:t('Personal contacts'),app:t('App'),emails:t('Emails'),domains:t('Domains'), 'magic-links':FEATURE_LABELS.magic_links,'catch-all':FEATURE_LABELS.catch_all }
+  const actions = {read:t('Read'),write:t('Write'),send:t('Send mail'),password:t('Change password')}
+  const checks = presets.full.map(value=>h('input',{type:'checkbox',value,checked:true}))
+  const profile = h('select',{onchange:()=>{if(presets[profile.value])checks.forEach(box=>box.checked=presets[profile.value].includes(box.value))}},
+    h('option',{value:'full'},t('Full access')),h('option',{value:'send'},t('Send only')),h('option',{value:'read'},t('Read only')),h('option',{value:'custom',disabled:true},t('Custom')))
+  checks.forEach(box=>box.onchange=()=>profile.value='custom')
+  const custom = h('details',{},h('summary',{},t('Customize permissions')),
+    [...new Set(checks.map(box=>box.value.split('.')[0]))].map(group=>h('div',{class:'row'},h('strong',{},labels[group]||group),
+      checks.filter(box=>box.value.startsWith(group+'.')).map(box=>h('label',{},box,actions[box.value.split('.')[1]])))))
   const keyName = h('input', { placeholder: t('Key name'), required: true })
   const secret = h('div')
+  if(initialKey?.id===id)secret.append(h('div',{class:'secret mono'},t('New key (shown once): ')+initialKey.key))
+  initialKey=undefined
   $main.replaceChildren(
     h('h1', {}, a.name + ' ', h('span', { class: 'muted mono' }, a.mail_domain)),
     h('div', { class: 'row card' },
@@ -382,13 +396,13 @@ async function pageApp(id) {
     h('h2', {}, t('API keys')),
     h('form', { class: 'filters', onsubmit: async (e) => {
       e.preventDefault()
-      const r = await api('POST', '/apps/' + id + '/keys', { name: keyName.value.trim() })
+      const r = await api('POST', '/apps/' + id + '/keys', { name: keyName.value.trim(), permissions: checks.filter(box=>box.checked).map(box=>box.value) })
       await reload()
       document.getElementById('secret').replaceChildren(h('div', { class: 'secret mono' }, t('New key (shown once): ') + r.api_key.key))
-    } }, h('label', {}, t('New key'), keyName), h('button', {}, t('Create'))),
+    } }, h('label', {}, t('New key'), keyName),profile,custom, h('button', {}, t('Create'))),
     h('div', { id: 'secret' }, secret),
     table([t('Name'), t('Prefix'), t('Last used'), t('Status'), ''], keys.map((k) => h('tr', {},
-      h('td', {}, k.name), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
+      h('td', {}, k.name, h('details',{},h('summary',{},t('Permissions')),k.permissions.join(', '))), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
       h('td', {}, k.revoked_at ? badge(t('revoked ') + fmtTime(k.revoked_at), 's-canceled') : badge(t('active'), 's-active')),
       h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + t(' key will be revoked. Continue?'))) return; await api('DELETE', '/apps/' + id + '/keys/' + k.id); reload() } }, t('Revoke')))))),
     h('h2', {}, t('DNS records')),
@@ -849,6 +863,8 @@ async function pageAccount(appId, accId, params) {
   ])
   const box = params.get('mailbox') || (mailboxes.find((m) => m.role === 'inbox') || mailboxes[0] || {}).id
   const reload = () => pageAccount(appId, accId, params)
+  const calBox=h('input',{type:'checkbox',checked:a.calendars})
+  const cardBox=h('input',{type:'checkbox',checked:a.contacts})
   const dname = h('input', { value: a.display_name || '' })
   const pw = h('input', { type: 'password', minlength: 12, autocomplete: 'new-password', placeholder: t('new password (at least 12)') })
   const fwd = h('input', { value: a.forwarding.to.join(', '), placeholder: t('address1, address2'), size: 40 })
@@ -877,7 +893,7 @@ async function pageAccount(appId, accId, params) {
     h('div', { id: 'secret' }),
     h('form', { class: 'filters card', onsubmit: async (e) => {
       e.preventDefault()
-      const patch = { display_name: dname.value.trim() || null }
+      const patch = { calendars:calBox.checked,contacts:cardBox.checked,display_name: dname.value.trim() || null }
       const to = fwd.value.split(',').map((x) => x.trim()).filter(Boolean)
       patch.forwarding = to.length ? { to, keep_copy: keep.checked } : null
       if (pw.value) patch.password = pw.value
@@ -888,6 +904,7 @@ async function pageAccount(appId, accId, params) {
     } },
       h('label', {}, t('Display name'), dname), h('label', {}, t('Password'), pw),
       h('label', {}, t('Forward to'), fwd), h('label', { class: 'row' }, keep, t('keep a copy')),
+      h('label', {},calBox,t('Calendars')),h('label', {},cardBox,t('Personal contacts')),
       h('label', {}, t('Undo send (seconds)'), delay),
       h('button', {}, t('Save')),
       h('button', { type: 'button', class: 'danger', onclick: async () => {
@@ -1064,7 +1081,7 @@ async function pageSetup() {
   if (!wizard.options) wizard.options = await api('GET', '/setup/options')
   if (!wizard.data) {
     const cap = wizard.options.ceilings
-    wizard.data = { name: '', slug: '', base_addresses: [], custom_domains: [], features: Object.fromEntries(wizard.options.features.map((f) => [f, !cap || cap.features[f]])),
+    wizard.data = { name: '', slug: '', base_addresses: [], custom_domains: [], features: Object.fromEntries(wizard.options.features.map((f) => [f, !['calendars','contacts'].includes(f) && (!cap || cap.features[f])])),
       daily_send_limit: wizard.options.defaults.daily_send_limit, max_accounts: wizard.options.defaults.max_accounts, webhook_url: '', webhook_events: ['email.delivered', 'email.bounced', 'email.received'] }
   }
   if (wizard.result) return renderSetupResult(wizard.result)
