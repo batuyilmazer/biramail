@@ -6,6 +6,7 @@ import { language, t } from '../i18n/index.js'
 import { TR } from '../i18n/tr.js'
 import { brandName, PRODUCT, SDK_PACKAGE } from '../lib/brand.js'
 import { AUDIENCE_JS } from './audience-ui.js'
+import { CLASSIC_CSS, CLASSIC_JS } from './classic.js'
 
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
 
@@ -46,26 +47,17 @@ ${msg}
 export const panelHtml = () => `<!doctype html>
 <html lang="${language()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(brandName())}</title><link rel="stylesheet" href="/console/app.css"></head>
-<body data-brand="${escapeHtml(brandName())}" data-lang="${language()}" data-product="${PRODUCT}" data-sdk="${SDK_PACKAGE}">
-<header>
-  <strong>${escapeHtml(brandName())}</strong>
-  <nav id="nav">
-    <a href="#/" data-admin>${t('Overview')}</a>
-    <a href="#/apps">${t('Apps')}</a>
-    <a href="#/setup">${t('New app')}</a>
-    <a href="#/accounts" data-admin>${t('Accounts')}</a>
-    <a href="#/outbound" data-admin>${t('Outbound queue')}</a>
-    <a href="#/suppressions" data-admin>${t('Suppression list')}</a>
-    <a href="#/warmup" data-admin>${t('IP warm-up')}</a>
-    <a href="#/reports" data-admin>${t('Reports')}</a>
-    <a href="#/passes" data-admin>${t('Developer invites')}</a>
-    <a href="#/logs">${t('Logs')}</a>
-    <a href="#/mcp">MCP</a>
-  </nav>
-  <form method="post" action="/console/logout"><button class="link">${t('Sign out')}</button></form>
-</header>
-<main id="main"></main>
-<div id="toast" hidden></div>
+<body class="shell" data-brand="${escapeHtml(brandName())}" data-lang="${language()}" data-product="${PRODUCT}" data-sdk="${SDK_PACKAGE}">
+<aside>
+<button id="closeMenu" class="secondary">${t('Close')}</button>
+<div class="brand row"><b aria-hidden="true">✉</b>${escapeHtml(brandName())}</div>
+<nav id="nav"></nav>
+<details><summary></summary><form method="post" action="/console/logout"><button class="link">${t('Sign out')}</button></form></details>
+</aside>
+<div><header><button id="menu" aria-label="${t('Menu')}">☰</button><div id="crumb"></div></header>
+<main id="main"></main></div>
+<dialog id="drawer" aria-label="${t('Menu')}"></dialog>
+<div id="toast" role="status" hidden></div>
 <script src="/console/app.js"></script>
 </body></html>`
 
@@ -113,6 +105,7 @@ textarea{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-
 .mail-frame{width:100%;height:640px;border:1px solid var(--line);border-radius:6px;background:#fff;margin-top:.6rem}
 .edit{display:flex;flex-direction:column;gap:.6rem}.edit textarea{width:100%}fieldset{border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column;gap:.5rem}
 .form-card{margin-bottom:.8rem}.conds{display:flex;flex-direction:column;gap:.4rem;margin:.4rem 0}.preview{margin-top:.6rem}
+${CLASSIC_CSS}
 `
 
 export const PANEL_JS = `'use strict'
@@ -143,7 +136,18 @@ function h(tag, attrs, ...children) {
   const el = document.createElement(tag)
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    if(k==='onsubmit')el.addEventListener('submit',async event=>{
+      if(el.dataset.busy){event.preventDefault();return}
+      el.dataset.busy='1'
+      el.setAttribute('aria-busy','true')
+      const submit=event.submitter
+      if(submit)submit.disabled=true
+      el.querySelector('[role=alert]')?.remove()
+      try{await v(event)}catch(error){
+        if(error.name!=='AbortError')el.append(h('p',{role:'alert',class:'error'},error.message))
+      }finally{delete el.dataset.busy;el.removeAttribute('aria-busy');if(submit)submit.disabled=false}
+    })
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
     else if (k === 'class') el.className = v
     else el.setAttribute(k, v === true ? '' : String(v))
   }
@@ -159,10 +163,11 @@ function toast(msg) {
   t.textContent = msg
   t.hidden = false
   clearTimeout(toast.timer)
-  toast.timer = setTimeout(() => { t.hidden = true }, 5000)
+  toast.timer = setTimeout(() => { t.hidden = true }, 2900)
 }
 
 async function api(method, path, body, quiet) {
+  const version = revision
   const res = await fetch(BASE + path, {
     method,
     credentials: 'same-origin',
@@ -170,12 +175,20 @@ async function api(method, path, body, quiet) {
     body: body ? JSON.stringify(body) : undefined,
   })
   if (res.status === 401) { location.href = '/console/login'; throw new Error(t('session expired')) }
+  if(version!==revision)throw new DOMException('Navigation','AbortError')
   if (res.status === 204) return null
   const data = await res.json().catch(() => ({}))
+  if(version!==revision)throw new DOMException('Navigation','AbortError')
   if (!res.ok) {
     const e = data.error || {}
     const msg = (e.message || res.statusText) + (Array.isArray(e.details) ? ': ' + e.details.map((d) => d.path + ' ' + d.message).join(', ') : '')
-    if (!quiet) toast(t('Error: ') + msg)
+    if (!quiet) {
+      const dialog=document.querySelector('dialog[open]:not(#drawer)')
+      if(dialog&&!dialog.querySelector('form')){
+        dialog.querySelector('[role=alert]')?.remove()
+        dialog.append(h('p',{class:'error',role:'alert'},msg))
+      }else toast(t('Error: ') + msg)
+    }
     throw new Error(msg)
   }
   return data
@@ -183,7 +196,7 @@ async function api(method, path, body, quiet) {
 
 const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('tr-TR', { hour12: false }) : ''
 const fmtBytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'
-const badge = (text, cls) => h('span', { class: 'badge ' + cls }, text)
+const badge = (text, cls) => h('span', { class: 'badge ' + cls }, t(text))
 const qs = (o) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== '' && v !== undefined && v !== null) p.set(k, v); const s = p.toString(); return s ? '?' + s : '' }
 
 async function apps() {
@@ -255,26 +268,13 @@ async function pageOverview() {
 async function pageApps() {
   appsCache = null
   const list = await apps()
-  const slug = h('input', { placeholder: 'slug', required: true, pattern: '[a-z0-9-]+' })
-  const name = h('input', { placeholder: t('Name'), required: true })
   $main.replaceChildren(
-    h('h1', {}, t('Apps')),
-    isAdmin() ? '' : passSummary(list.length),
-    h('p', {}, h('a', { href: '#/setup' }, t('Set up a new app with the wizard →'))),
-    isAdmin() ? h('form', { class: 'filters', onsubmit: async (e) => {
-      e.preventDefault()
-      const r = await api('POST', '/apps', { slug: slug.value.trim(), name: name.value.trim() })
-      appsCache = null
-      const initial = await api('POST', '/apps/' + r.app.id + '/keys', {name:'default'})
-      initialKey = { id:r.app.id, key:initial.api_key.key }
-      location.hash = '#/apps/' + r.app.id
-    } }, h('label', {}, t('New app'), slug), h('label', {}, ' ', name), h('button', {}, t('Create'))) : '',
-    table(['Slug', t('Name'), t('Domain'), t('Status'), t('Daily limit'), t('Created')], list.map((a) =>
-      h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + a.id } },
-        h('td', {}, a.slug), h('td', {}, a.name), h('td', { class: 'mono' }, a.mail_domain),
-        h('td', {}, badge(a.status, 's-' + a.status), ' ', a.sending_paused ? badge(t('sending paused'), 's-paused') : ''),
-        h('td', {}, a.daily_send_limit), h('td', {}, fmtTime(a.created_at))))),
-  )
+    h('div',{class:'row heading'},h('div',{},h('h1',{},t('Apps')),h('p',{class:'muted'},t('Manage all your apps in one place.'))),
+      h('a',{class:'primary',href:'#/setup'},'+ '+t('New app'))),
+    isAdmin()?'':passSummary(list.length),
+    list.length?h('div',{class:'tiles'},list.map(a=>h('a',{class:'card',href:'#/apps/'+a.id},
+      h('div',{class:'row'},avatar(a.name),badge(t(a.status),'s-'+a.status),a.sending_paused?badge(t('sending paused'),'s-paused'):''),
+      h('strong',{},a.name),h('span',{class:'muted'},a.mail_domain)))):h('p',{},t('No apps yet.')))
 }
 
 const FEATURE_LABELS = {
@@ -308,7 +308,14 @@ function passSummary(appCount) {
 /** Features a guest may switch on (all for the admin). */
 const allowedFeature = (f) => isAdmin() || Boolean(ME && ME.pass && ME.pass.features[f])
 
+let dirtySettings=''
+window.addEventListener('beforeunload',e=>{if(dirtySettings){e.preventDefault();e.returnValue=true}})
 function featuresForm(a, reload) {
+  const name=h('input',{required:true,maxlength:100,value:a.name})
+  const limit=h('input',{type:'number',required:true,min:0,max:isAdmin()?1000000:ME.pass.max_daily_send_limit,value:a.daily_send_limit})
+  const share=h('input',{type:'number',required:true,min:0,max:100,value:a.broadcast_share})
+  const save=h('button',{disabled:true},t('Save changes'))
+  const hash=location.hash
   const boxes = Object.keys(FEATURE_LABELS).map((f) => {
     const box = h('input', { type: 'checkbox', name: f, disabled: !allowedFeature(f) })
     box.checked = a.features[f] !== false
@@ -322,38 +329,90 @@ function featuresForm(a, reload) {
   const trackClicks = h('input', { type: 'checkbox', checked: a.tracking?.clicks })
   const quota = gbInput(a.default_quota_bytes, '1')
   const storage = gbInput(a.max_storage_bytes, t('unlimited'))
-  return h('form', { class: 'card', onsubmit: async (e) => {
+  return h('form', { class: 'settings',oninput:()=>{dirtySettings=hash;save.disabled=false}, onsubmit: async (e) => {
     e.preventDefault()
-    const features = Object.fromEntries(boxes.filter((b) => !b.disabled).map((b) => [b.name, b.checked]))
-    const patch = { features, max_accounts: max.value === '' ? null : Number(max.value) }
+    const features = Object.fromEntries(boxes.filter((b) => !b.disabled && b.checked!==(a.features[b.name]!==false)).map((b) => [b.name, b.checked]))
+    const patch = {name:name.value.trim(),daily_send_limit:Number(limit.value),features,max_accounts:max.value===''?null:Number(max.value)}
+    if(a.features.audiences)patch.broadcast_share=Number(share.value)
     if (isAdmin()) {
       patch.default_quota_bytes = gbBytes(quota.value)
       patch.max_storage_bytes = gbBytes(storage.value)
       patch.tracking = { opens: trackOpens.checked, clicks: trackClicks.checked }
     }
-    await api('PATCH', '/apps/' + a.id, patch)
-    toast(t('Features saved')); reload()
-  } },
-    h('h2', {}, t('Features and limits')),
-    h('div', { class: 'row' }, ...boxes.map((b) => h('label', { class: 'row' }, b, ' ' + FEATURE_LABELS[b.name]))),
-    h('div', { class: 'row' }, h('label', {}, t('Max accounts'), max),
-      isAdmin() ? h('label', {}, t('Account quota (GB)'), quota) : null,
-      isAdmin() ? h('label', {}, t('Total storage (GB)'), storage) : null,
-      isAdmin() ? h('label', { class: 'row' }, trackOpens, t('open tracking')) : null,
-      isAdmin() ? h('label', { class: 'row' }, trackClicks, t('click tracking')) : null,
-      h('button', {}, t('Save'))),
-  )
+    if(!Object.keys(features).length)delete patch.features
+    for(const key of Object.keys(patch))if(JSON.stringify(a[key])===JSON.stringify(patch[key]))delete patch[key]
+    if(Object.keys(patch).length){
+      await api('PATCH','/apps/'+a.id,patch)
+      appsCache=null
+      toast(t('Saved'))
+    }
+    dirtySettings=''
+    reload()
+  }},
+    h('div',{class:'heading row'},h('h1',{},t('Settings')),save),
+    h('div',{class:'card'},h('h2',{},t('General')),h('label',{},t('Name'),name),h('p',{},a.mail_domain)),
+    h('div',{class:'card'},h('h2',{},t('Usage')),
+      h('label',{},t('Daily send limit'),limit),
+      h('label',{},t('Max accounts'),max),
+      isAdmin()&&h('label',{},t('Account quota (GB)'),quota),
+      isAdmin()&&h('label',{},t('Total storage (GB)'),storage),
+      a.features.audiences&&h('label',{},t('Broadcast share of the daily limit (%)'),share)),
+    h('div',{class:'card'},h('h2',{},t('Features and limits')),
+      boxes.filter(b=>!b.disabled).map(b=>h('label',{},FEATURE_LABELS[b.name],b)),
+      isAdmin()&&h('label',{},t('open tracking'),trackOpens),
+      isAdmin()&&h('label',{},t('click tracking'),trackClicks)))
 }
 
-let initialKey
-async function pageApp(id) {
-  const [{ app: a }, { api_keys: keys, presets }, { records }] = await Promise.all([
-    api('GET', '/apps/' + id), api('GET', '/apps/' + id + '/keys'), api('GET', '/apps/' + id + '/dns'),
-  ])
-  await apps()
-  const reload = () => pageApp(id)
-  const limit = h('input', { type: 'number', min: 0, value: a.daily_send_limit })
-  const share = h('input', { type: 'number', min: 0, max: 100, value: a.broadcast_share })
+async function pageApp(a,section,links,params,detail) {
+  const id=a.id
+  const reload=()=>route()
+  if(['logs','outbound','suppressions'].includes(section)){
+    params.set('app_id',id)
+    return ({logs:pageLogs,outbound:pageOutbound,suppressions:pageSuppressions})[section](params,'#/apps/'+id+'/'+section)
+  }
+  if(!section){
+    const [usage,recent]=await Promise.all([
+      api('GET','/apps/'+id+'/usage'),
+      api('GET','/logs'+qs({app_id:id,limit:5}),undefined,true).catch(err=>{if(err.name==='AbortError')throw err;return null})
+    ])
+    $main.replaceChildren(
+      h('div',{class:'heading row'},h('div',{},h('h1',{},a.name),h('span',{class:'muted'},a.mail_domain+' · '+t('App summary'))),badge(t(a.status),'s-'+a.status)),
+      a.sending_paused?badge(t('sending paused: ')+(a.sending_paused_reason||''),'s-paused'):'',
+      ...overviewCards(a,usage,links,recent))
+    return
+  }
+  if(section==='settings'){
+  $main.replaceChildren(featuresForm(a,reload),
+    h('div', { class: 'row card' },
+      badge(a.status, 's-' + a.status),
+      a.sending_paused ? badge(t('sending paused: ') + (a.sending_paused_reason || ''), 's-paused') : '',
+      a.suspended_by_pass ? badge(t('invite suspended'), 's-suspended') : '',
+      !isAdmin() ? '' : h('button', { class: 'secondary', onclick: async () => { if(!confirm(a.name+' · '+(a.status==='active'?t('Suspend'):t('Activate'))+'?'))return; await api('PATCH', '/apps/' + id, { status: a.status === 'active' ? 'suspended' : 'active' }); appsCache = null; reload() } }, a.status === 'active' ? t('Suspend') : t('Activate')),
+      !isAdmin() ? '' : a.sending_paused
+        ? h('button', { class: 'secondary', onclick: async () => { await api('POST', '/apps/' + id + '/resume'); reload() } }, t('Resume sending'))
+        : h('button', { class: 'secondary', onclick: async () => { const reason = prompt(t('Reason for pausing?')); if(reason===null)return; await api('POST', '/apps/' + id + '/pause', { reason }); reload() } }, t('Pause sending')),
+      a.base_domain && a.mail_domain !== a.base_domain && (isAdmin() || ME.pass.base_domain_access)
+        ? h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { base_domain_access: !a.base_domain_access }); toast(t('Saved')); reload() } },
+          a.base_domain_access ? '@' + a.base_domain + t(' access: remove') : '@' + a.base_domain + t(' addresses: allow'))
+        : '',
+      isAdmin() && a.owner_pass_id ? h('a', { href: '#/passes/' + a.owner_pass_id }, t('Invite')) : '',
+    ),
+  )
+  $main.lastElementChild.addEventListener('click',e=>{
+    if(dirtySettings&&e.target.closest('button')&&!confirm(t('Discard unsaved changes?')))e.stopPropagation()
+  },true)
+  return
+  }
+  if(section!=='keys'){
+    const nodes=await appSections(id,a,section,params)
+    if(section==='domains'){
+      const {records}=await api('GET','/apps/'+id+'/dns')
+      nodes.push(h('h2',{},a.mail_domain+' · '+t('DNS records')),table([t('Type'),t('Name'),t('Value')],records.map(r=>h('tr',{},h('td',{},r.type),h('td',{},r.name+(r.optional?t(' (optional)'):'')),h('td',{class:'wrap'},copyBox('',(r.priority?r.priority+' ':'')+r.value))))))
+    }
+    $main.replaceChildren(...nodes)
+    return
+  }
+  const {api_keys:keys,presets}=await api('GET','/apps/'+id+'/keys')
   const labels = { ...FEATURE_LABELS, accounts:t('Accounts'),messages:t('Messages'),contacts:t('Audience contacts'),addressbooks:t('Personal contacts'),app:t('App'),emails:t('Emails'),domains:t('Domains'), 'magic-links':FEATURE_LABELS.magic_links,'catch-all':FEATURE_LABELS.catch_all }
   const actions = {read:t('Read'),write:t('Write'),send:t('Send mail'),password:t('Change password')}
   const checks = presets.full.map(value=>h('input',{type:'checkbox',value,checked:true}))
@@ -364,53 +423,28 @@ async function pageApp(id) {
     [...new Set(checks.map(box=>box.value.split('.')[0]))].map(group=>h('div',{class:'row'},h('strong',{},labels[group]||group),
       checks.filter(box=>box.value.startsWith(group+'.')).map(box=>h('label',{},box,actions[box.value.split('.')[1]])))))
   const keyName = h('input', { placeholder: t('Key name'), required: true })
-  const secret = h('div')
-  if(initialKey?.id===id)secret.append(h('div',{class:'secret mono'},t('New key (shown once): ')+initialKey.key))
-  initialKey=undefined
-  $main.replaceChildren(
-    h('h1', {}, a.name + ' ', h('span', { class: 'muted mono' }, a.mail_domain)),
-    h('div', { class: 'row card' },
-      badge(a.status, 's-' + a.status),
-      a.sending_paused ? badge(t('sending paused: ') + (a.sending_paused_reason || ''), 's-paused') : '',
-      a.suspended_by_pass ? badge(t('invite suspended'), 's-suspended') : '',
-      !isAdmin() ? '' : h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { status: a.status === 'active' ? 'suspended' : 'active' }); appsCache = null; reload() } }, a.status === 'active' ? t('Suspend') : t('Activate')),
-      !isAdmin() ? '' : a.sending_paused
-        ? h('button', { class: 'secondary', onclick: async () => { await api('POST', '/apps/' + id + '/resume'); reload() } }, t('Resume sending'))
-        : h('button', { class: 'secondary', onclick: async () => { const reason = prompt(t('Reason for pausing?')) || undefined; await api('POST', '/apps/' + id + '/pause', { reason }); reload() } }, t('Pause sending')),
-      h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); await api('PATCH', '/apps/' + id, { daily_send_limit: Number(limit.value) }); toast(t('Limit saved')); reload() } },
-        h('label', {}, t('Daily send limit'), limit), h('button', {}, t('Save'))),
-      a.base_domain && a.mail_domain !== a.base_domain && (isAdmin() || ME.pass.base_domain_access)
-        ? h('button', { class: 'secondary', onclick: async () => { await api('PATCH', '/apps/' + id, { base_domain_access: !a.base_domain_access }); toast(t('Saved')); reload() } },
-          a.base_domain_access ? '@' + a.base_domain + t(' access: remove') : '@' + a.base_domain + t(' addresses: allow'))
-        : '',
-      isAdmin() ? h('a', { href: '#/accounts?app_id=' + id }, t('Accounts')) : '',
-      isAdmin() ? h('a', { href: '#/outbound?app_id=' + id }, t('Outbound')) : '',
-      isAdmin() && a.owner_pass_id ? h('a', { href: '#/passes/' + a.owner_pass_id }, t('Invite')) : '',
-      h('a', { href: '#/logs?app_id=' + id }, t('Logs')),
-      a.features.audiences !== false ? h('a', { href: '#/apps/' + id + '/audience' }, t('Contacts and broadcasts')) : '',
-      a.features.audiences === false && a.features.templates !== false ? h('a', { href: '#/apps/' + id + '/audience?tab=templates' }, t('Templates')) : '',
-    ),
-    a.features.audiences !== false ? h('form', { class: 'row card', onsubmit: async (e) => { e.preventDefault(); await api('PATCH', '/apps/' + id, { broadcast_share: Number(share.value) }); toast(t('Saved')); reload() } },
-      h('label', {}, t('Broadcast share of the daily limit (%)'), share), h('button', {}, t('Save')),
-      h('span', { class: 'muted' }, t('Broadcasts never use more than this; transactional mail always goes first.'))) : '',
-    featuresForm(a, reload),
-    h('h2', {}, t('API keys')),
-    h('form', { class: 'filters', onsubmit: async (e) => {
+  const form=h('form', {class:'filters',onsubmit:async e=>{
       e.preventDefault()
       const r = await api('POST', '/apps/' + id + '/keys', { name: keyName.value.trim(), permissions: checks.filter(box=>box.checked).map(box=>box.value) })
-      await reload()
-      document.getElementById('secret').replaceChildren(h('div', { class: 'secret mono' }, t('New key (shown once): ') + r.api_key.key))
-    } }, h('label', {}, t('New key'), keyName),profile,custom, h('button', {}, t('Create'))),
-    h('div', { id: 'secret' }, secret),
-    table([t('Name'), t('Prefix'), t('Last used'), t('Status'), ''], keys.map((k) => h('tr', {},
-      h('td', {}, k.name, h('details',{},h('summary',{},t('Permissions')),k.permissions.join(', '))), h('td', { class: 'mono' }, k.prefix), h('td', {}, fmtTime(k.last_used_at)),
-      h('td', {}, k.revoked_at ? badge(t('revoked ') + fmtTime(k.revoked_at), 's-canceled') : badge(t('active'), 's-active')),
-      h('td', {}, k.revoked_at ? '' : h('button', { class: 'danger', onclick: async () => { if (!confirm(k.name + t(' key will be revoked. Continue?'))) return; await api('DELETE', '/apps/' + id + '/keys/' + k.id); reload() } }, t('Revoke')))))),
-    h('h2', {}, t('DNS records')),
-    table([t('Type'), t('Name'), t('Value')], records.map((r) => h('tr', {},
-      h('td', {}, r.type), h('td', { class: 'mono' }, r.name + (r.optional ? t(' (optional)') : '')), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
-    ...(await appSections(id, a)),
-  )
+      if(!await refreshCreated())return
+      showSecret(t('New key'),r.api_key.key)
+    }},h('label',{},t('Key name'),keyName),h('label',{},t('Permissions'),profile),custom,h('button',{},t('Create')))
+  const status=k=>k.revoked_at?badge(t('revoked ')+fmtTime(k.revoked_at),'s-canceled'):badge(t('active'),'s-active')
+  if(detail){
+    const k=keys.find(x=>x.id===detail)
+    if(!k)throw Error(t('Unavailable'))
+    $main.replaceChildren(h('h1',{},k.name),h('div',{class:'card'},status(k),h('p',{class:'mono'},k.prefix),h('p',{},k.permissions.join(', ')),h('p',{},t('Last used')+' '+fmtTime(k.last_used_at)),
+      k.revoked_at?'':h('button',{class:'danger',onclick:()=>modal(t('Revoke'),h('div',{},h('p',{},k.name+t(' key will be revoked. Continue?')),h('button',{class:'danger',onclick:async e=>{
+        e.target.disabled=true
+        try{await api('DELETE','/apps/'+id+'/keys/'+k.id);reload()}finally{e.target.disabled=false}
+      }},t('Revoke'))))},t('Revoke'))))
+    return
+  }
+  $main.replaceChildren(...createPanel(t('API keys'),t('New key'),form,
+    h('p',{class:'info'},t('Keys are shown only once.')),
+    keys.length?table([t('Name'),t('Prefix'),t('Permissions'),t('Last used'),t('Status'),''],keys.map(k=>h('tr',{'data-status':k.revoked_at?'revoked':'active'},
+      h('td',{},k.name),h('td',{class:'mono'},k.prefix),h('td',{},t(({full:'Full access',read:'Read only',send:'Send only'})[Object.keys(presets).find(p=>presets[p].length===k.permissions.length&&presets[p].every(x=>k.permissions.includes(x)))]||'Custom')),
+      h('td',{},fmtTime(k.last_used_at)||'—'),h('td',{},status(k)),h('td',{},h('a',{href:'#/apps/'+id+'/keys/'+k.id},t('Details')))))):h('p',{},t('No records'))))
 }
 
 async function pageAccounts(params) {
@@ -433,10 +467,10 @@ async function pageAccounts(params) {
   )
 }
 
-async function pageOutbound(params) {
+async function pageOutbound(params, scoped) {
   await apps()
   const f = { app_id: params.get('app_id') || '', status: params.get('status') || '', q: params.get('q') || '' }
-  const go = () => { location.hash = '#/outbound' + qs(f) }
+  const go = () => { location.hash = (scoped || '#/outbound') + qs(f) }
   const q = h('input', { value: f.q, placeholder: t('address or subject') })
   const status = h('select', { onchange: (e) => { f.status = e.target.value; go() } }, h('option', { value: '' }, t('All')), STATUSES.map((s) => h('option', { value: s, selected: s === f.status }, s)))
   const body = h('tbody')
@@ -473,7 +507,7 @@ async function pageOutbound(params) {
     h('h1', {}, t('Outbound queue')),
     h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: retryAll }, t('Retry all deferred'))),
     h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
-      h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
+      !scoped && h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
       h('label', {}, t('Status'), status), h('label', {}, t('Search'), q), h('button', {}, t('Filter'))),
     h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('App'), t('From'), t('To'), t('Subject'), t('Status'), t('Last response'), ''].map((x) => h('th', {}, x)))), body),
     more,
@@ -481,17 +515,17 @@ async function pageOutbound(params) {
   await load()
 }
 
-async function pageSuppressions(params) {
+async function pageSuppressions(params, scoped) {
   await apps()
   const f = { app_id: params.get('app_id') || '', q: params.get('q') || '' }
-  const go = () => { location.hash = '#/suppressions' + qs(f) }
+  const go = () => { location.hash = (scoped || '#/suppressions') + qs(f) }
   const q = h('input', { value: f.q, placeholder: t('search address') })
   const { suppressions } = await api('GET', '/suppressions' + qs(f))
   $main.replaceChildren(
     h('h1', {}, t('Suppression list')),
     h('p', { class: 'muted' }, t('The app does not send to these addresses (hard bounce, complaint, unsubscribe).')),
     h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
-      h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
+      !scoped && h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
       h('label', {}, t('Search'), q), h('button', {}, t('Filter'))),
     table([t('Address'), t('App'), t('Reason'), t('Detail'), t('Time'), ''], suppressions.map((s) => h('tr', {},
       h('td', { class: 'mono' }, s.address), h('td', {}, s.app_slug), h('td', {}, s.reason),
@@ -499,7 +533,7 @@ async function pageSuppressions(params) {
       h('td', {}, h('button', { class: 'danger', onclick: async () => {
         if (!confirm(s.address + t(' will be removed from the suppression list. Continue?'))) return
         await api('DELETE', '/suppressions/' + s.app_id + '/' + encodeURIComponent(s.address))
-        pageSuppressions(params)
+        pageSuppressions(params,scoped)
       } }, t('Remove')))))),
     suppressions.length === 0 ? h('p', { class: 'muted' }, t('The list is empty.')) : '',
   )
@@ -605,13 +639,13 @@ function logTable(events, tbody) {
   return tbody ? body : h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('Level'), t('Category'), t('App'), t('Event')].map((x) => h('th', {}, x)))), body)
 }
 
-async function pageLogs(params) {
+async function pageLogs(params, scoped) {
   await apps()
   const f = {
     level: params.get('level') || '', category: params.get('category') || '', app_id: params.get('app_id') || '',
     account_id: params.get('account_id') || '', q: params.get('q') || '', since: params.get('since') || '', until: params.get('until') || '',
   }
-  const go = () => { location.hash = '#/logs' + qs(f) }
+  const go = () => { location.hash = (scoped || '#/logs') + qs(f) }
   const q = h('input', { value: f.q, placeholder: t('text, address, IP…') })
   const level = h('select', { onchange: (e) => { f.level = e.target.value; go() } }, h('option', { value: '' }, t('All')), LEVELS.map((l) => h('option', { value: l, selected: l === f.level }, l + '+')))
   const chosen = new Set(f.category ? f.category.split(',') : [])
@@ -655,7 +689,7 @@ async function pageLogs(params) {
       go()
     } },
       h('label', {}, t('Level'), level),
-      h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
+      !scoped && h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
       h('label', {}, t('Search'), q), h('label', {}, t('Start'), since), h('label', {}, t('End'), until),
       h('button', {}, t('Filter')),
       h('label', { class: 'row' }, live, t('Live')),
@@ -673,21 +707,23 @@ async function pageLogs(params) {
 const appApi = (appId, method, path, body) => api(method, '/apps/' + appId + '/v1' + path, body)
 const WEBHOOK_EVENTS = ['email.sent', 'email.scheduled', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.suppressed', 'email.canceled', 'email.expired', 'email.complained', 'email.opened', 'email.clicked', 'email.received', 'account.quota_warning', 'contact.created', 'contact.updated', 'contact.deleted', 'contact.subscribed', 'contact.unsubscribed', 'broadcast.sent']
 const addrList = (list) => (list || []).map((a) => a.name ? a.name + ' <' + a.email + '>' : a.email).join(', ')
-const showSecret = (label, value, boxId) => {
-  const box = document.getElementById(boxId || 'secret')
-  if (box) box.replaceChildren(h('div', { class: 'secret mono' }, label + t(' (shown once): ') + value))
+async function refreshCreated(){
+  const expected=revision+1
+  await route()
+  return revision===expected
 }
+const showSecret=(label,value)=>modal(label,copyBox(t('Shown once'),value))
 
-async function appSections(id, a) {
+async function appSections(id, a, section,params) {
   // Sections of disabled features are left out: their routes answer 403.
   const on = (f) => a.features[f] !== false
   const empty = (k) => Promise.resolve({ [k]: [] })
-  const [{ accounts }, { domains }, { webhooks }] = await Promise.all([
-    on('mailboxes') ? appApi(id, 'GET', '/accounts?limit=200') : empty('accounts'),
-    on('custom_domains') ? appApi(id, 'GET', '/domains') : empty('domains'),
-    on('webhooks') ? appApi(id, 'GET', '/webhooks') : empty('webhooks'),
+  const [{ accounts,next_cursor }, { domains }, { webhooks }] = await Promise.all([
+    section==='accounts' && on('mailboxes') ? appApi(id, 'GET', '/accounts'+qs({limit:200,cursor:params.get('cursor')})) : empty('accounts'),
+    ['accounts','domains'].includes(section) && on('custom_domains') ? appApi(id, 'GET', '/domains') : empty('domains'),
+    section==='webhooks' && on('webhooks') ? appApi(id, 'GET', '/webhooks') : empty('webhooks'),
   ])
-  const reload = () => pageApp(id)
+  const reload = () => route()
 
   // Accounts
   const local = h('input', { placeholder: t('local part'), required: true })
@@ -704,14 +740,13 @@ async function appSections(id, a) {
       if (dname.value.trim()) body.display_name = dname.value.trim()
       if (pw.value) body.password = pw.value
       const r = await appApi(id, 'POST', '/accounts', body)
-      await reload()
-      if (r.password) showSecret(r.account.address + t(' password'), r.password, 'secret-accounts')
+      if(!await refreshCreated())return
+      if (r.password) showSecret(r.account.address + t(' password'), r.password)
       else toast(r.account.address + t(' created'))
-    } }, h('label', {}, t('New account'), local), h('label', {}, '@', domainSel), h('label', {}, ' ', dname), h('label', {}, ' ', pw), h('button', {}, t('Create'))),
-    h('div', { id: 'secret-accounts' }),
+    } }, h('label', {}, t('New account'), local), h('label', {}, '@', domainSel), h('label', {}, t('Display name'), dname), h('label', {}, t('Password'), pw), h('button', {}, t('Create'))),
     accounts.length
       ? table([t('Address'), t('Display name'), t('Forwarding'), t('Usage'), t('Created')], accounts.map((x) => h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + id + '/accounts/' + x.id } },
-        h('td', { class: 'mono' }, x.address), h('td', {}, x.display_name || ''),
+        h('td', { class: 'mono' }, h('a',{href:'#/apps/'+id+'/accounts/'+x.id},x.address)), h('td', {}, x.display_name || ''),
         h('td', { class: 'mono wrap' }, x.forwarding.to.join(', ')), h('td', {}, quotaText(x.quota)), h('td', {}, fmtTime(x.created_at)))))
       : h('p', { class: 'muted' }, t('No accounts.')),
   ]
@@ -727,8 +762,8 @@ async function appSections(id, a) {
     } }, h('label', {}, t('New domain'), newDomain), h('button', {}, t('Add'))),
     domains.length
       ? table([t('Domain'), t('Status'), t('Added'), ''], domains.map((d) => h('tr', { class: 'click', onclick: () => { location.hash = '#/apps/' + id + '/domains/' + d.id } },
-        h('td', { class: 'mono' }, d.domain), h('td', {}, badge(d.status === 'verified' ? t('verified') : 'bekliyor', d.status === 'verified' ? 's-active' : 's-queued')),
-        h('td', {}, fmtTime(d.created_at)), h('td', {}, ''))))
+        h('td', { class: 'mono' }, d.domain), h('td', {}, badge(d.status === 'verified' ? t('verified') : t('pending'), d.status === 'verified' ? 's-active' : 's-queued')),
+        h('td', {}, fmtTime(d.created_at)), h('td', {}, h('a',{href:'#/apps/'+id+'/domains/'+d.id},t('DNS records'))))))
       : h('p', { class: 'muted' }, t('No custom domains.')),
   ]
 
@@ -737,15 +772,14 @@ async function appSections(id, a) {
   const chosen = new Set(['email.delivered', 'email.bounced', 'email.received'])
   const evs = h('div', { class: 'row' }, WEBHOOK_EVENTS.map((ev) => h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: chosen.has(ev), onchange: (e) => { if (e.target.checked) chosen.add(ev); else chosen.delete(ev) } }), ev)))
   const webhooksSection = [
-    h('h2', {}, "Webhook'lar"),
+    h('h2', {}, t('Webhooks')),
     h('form', { class: 'filters', onsubmit: async (e) => {
       e.preventDefault()
       const r = await appApi(id, 'POST', '/webhooks', { url: url.value.trim(), events: [...chosen] })
-      await reload()
-      showSecret(t('Signing secret'), r.secret, 'secret-webhooks')
+      if(!await refreshCreated())return
+      showSecret(t('Signing secret'), r.secret)
     } }, h('label', {}, t('New webhook'), url), h('button', {}, t('Add'))),
     h('div', { class: 'filters' }, evs),
-    h('div', { id: 'secret-webhooks' }),
     webhooks.length
       ? table(['URL', t('Events'), t('Status'), ''], webhooks.map((w) => h('tr', {},
         h('td', { class: 'mono wrap' }, h('a', { href: '#/apps/' + id + '/webhooks/' + w.id }, w.url)),
@@ -758,7 +792,7 @@ async function appSections(id, a) {
   ]
   // Send addresses on the shared base domain
   const baseAccess = a.base_domain_access && a.base_domain && a.base_domain !== a.mail_domain
-  const { addresses } = baseAccess ? await appApi(id, 'GET', '/addresses') : { addresses: [] }
+  const { addresses } = section==='addresses' && baseAccess ? await appApi(id, 'GET', '/addresses') : { addresses: [] }
   const newAddr = h('input', { placeholder: 'noreply', required: true })
   const addressesSection = [
     h('h2', {}, '@' + a.base_domain + t(' send addresses')),
@@ -773,12 +807,11 @@ async function appSections(id, a) {
         h('td', {}, h('button', { class: 'danger', onclick: async () => { if (!confirm(x.address + t(' will be released. Continue?'))) return; await appApi(id, 'DELETE', '/addresses/' + x.id); reload() } }, t('Release'))))))
       : h('p', { class: 'muted' }, t('No claimed addresses. This app’s @') + a.base_domain + t(' accounts also count as send addresses.')),
   ]
-  return [
-    ...(baseAccess ? addressesSection : []),
-    ...(on('mailboxes') ? accountsSection : []),
-    ...(on('custom_domains') ? domainsSection : []),
-    ...(on('webhooks') ? webhooksSection : []),
-  ]
+  const [title,form,...rows]=({accounts:accountsSection,domains:domainsSection,addresses:addressesSection,webhooks:webhooksSection})[section]
+  if(section==='accounts'&&next_cursor)rows.push(h('a',{href:'#/apps/'+id+'/accounts'+qs({cursor:next_cursor})},t('More')))
+  if(section==='webhooks')form.lastChild.before(rows.shift())
+  if(section==='domains'&&!on('custom_domains'))return [h('h1',{},t('Domains'))]
+  return createPanel(section==='domains'?t('Domains'):title.textContent,form.firstChild.firstChild.textContent,form,...rows)
 }
 
 async function pageDomain(appId, domainId) {
@@ -787,8 +820,7 @@ async function pageDomain(appId, domainId) {
   const checks = h('div')
   const mark = (ok) => ok ? badge('tamam', 's-active') : badge(t('none'), 's-bounced')
   $main.replaceChildren(
-    h('p', {}, h('a', { href: '#/apps/' + appId }, '← ' + appSlug(appId))),
-    h('h1', {}, d.domain + ' ', badge(d.status === 'verified' ? t('verified') : 'bekliyor', d.status === 'verified' ? 's-active' : 's-queued')),
+    h('h1', {}, d.domain + ' ', badge(d.status === 'verified' ? t('verified') : t('pending'), d.status === 'verified' ? 's-active' : 's-queued')),
     h('p', { class: 'muted' }, t('Add these records to the domain’s DNS, then press “Check DNS”. The TXT record is enough for verification; the others are for deliverability.')),
     table([t('Type'), t('Name'), t('Value')], records.map((r) => h('tr', {},
       h('td', {}, r.type), h('td', { class: 'mono' }, r.name + (r.optional ? t(' (optional)') : '')), h('td', { class: 'mono wrap' }, (r.priority ? r.priority + ' ' : '') + r.value)))),
@@ -804,7 +836,7 @@ async function pageDomain(appId, domainId) {
       h('button', { class: 'danger', onclick: async () => {
         if (!confirm(d.domain + t(' will be removed. Continue?'))) return
         await appApi(appId, 'DELETE', '/domains/' + domainId)
-        location.hash = '#/apps/' + appId
+        location.hash = '#/apps/' + appId + '/domains'
       } }, t('Remove'))),
     checks,
   )
@@ -857,13 +889,16 @@ async function automationCards(appId, accId) {
   return [vacation, rulesCard]
 }
 
-async function pageAccount(appId, accId, params) {
-  await apps()
+async function pageAccount(appId, accId, params, accountFeatures) {
+  const features=accountFeatures
+  const tabs=['General',features.forwarding&&'Forwarding','Automation','Messages',(features.calendars||features.contacts||features.mail_access)&&'Access'].filter(Boolean)
+  const tab=params.has('mailbox')?'Messages':tabs.find(x=>x.toLowerCase()===params.get('tab'))||'General'
+  const base='#/apps/'+appId+'/accounts/'+accId
   const [{ account: a }, { mailboxes }] = await Promise.all([
-    appApi(appId, 'GET', '/accounts/' + accId), appApi(appId, 'GET', '/accounts/' + accId + '/mailboxes'),
+    appApi(appId, 'GET', '/accounts/' + accId), tab==='Messages'?appApi(appId, 'GET', '/accounts/' + accId + '/mailboxes'):{mailboxes:[]},
   ])
   const box = params.get('mailbox') || (mailboxes.find((m) => m.role === 'inbox') || mailboxes[0] || {}).id
-  const reload = () => pageAccount(appId, accId, params)
+  const reload = () => pageAccount(appId, accId, params, accountFeatures)
   const calBox=h('input',{type:'checkbox',checked:a.calendars})
   const cardBox=h('input',{type:'checkbox',checked:a.contacts})
   const dname = h('input', { value: a.display_name || '' })
@@ -889,33 +924,42 @@ async function pageAccount(appId, accId, params) {
   }
   more.onclick = load
   $main.replaceChildren(
-    h('p', {}, h('a', { href: '#/apps/' + appId }, '← ' + appSlug(appId))),
     h('h1', {}, a.address),
-    h('div', { id: 'secret' }),
+    h('div',{class:'tabs row'},tabs.map(x=>h('a',{href:base+'?tab='+x.toLowerCase(),class:x===tab?'active':'','aria-current':x===tab?'page':null},t(x)))),
+    ...(tab==='Automation'?await automationCards(appId,accId):[]),
+    tab==='Access'&&features.mail_access?h('p',{},FEATURE_LABELS.mail_access):'',
+    (tab==='General'||tab==='Forwarding'||tab==='Access'&&(features.calendars||features.contacts))&&
     h('form', { class: 'filters card', onsubmit: async (e) => {
       e.preventDefault()
-      const patch = { calendars:calBox.checked,contacts:cardBox.checked,display_name: dname.value.trim() || null }
-      const to = fwd.value.split(',').map((x) => x.trim()).filter(Boolean)
-      patch.forwarding = to.length ? { to, keep_copy: keep.checked } : null
-      if (pw.value) patch.password = pw.value
-      patch.send_delay_seconds = Number(delay.value || 0)
+      const patch={}
+      if(tab==='General'){
+        patch.display_name=dname.value.trim()||null
+        if(pw.value)patch.password=pw.value
+      }else if(tab==='Forwarding'){
+        const to=fwd.value.split(',').map(x=>x.trim()).filter(Boolean)
+        patch.forwarding=to.length?{to,keep_copy:keep.checked}:null
+        patch.send_delay_seconds=Number(delay.value||0)
+      }else{
+        if(features.calendars)patch.calendars=calBox.checked
+        if(features.contacts)patch.contacts=cardBox.checked
+      }
       await appApi(appId, 'PATCH', '/accounts/' + accId, patch)
       toast(t('Saved'))
       reload()
     } },
-      h('label', {}, t('Display name'), dname), h('label', {}, t('Password'), pw),
-      h('label', {}, t('Forward to'), fwd), h('label', { class: 'row' }, keep, t('keep a copy')),
-      h('label', {},calBox,t('Calendars')),h('label', {},cardBox,t('Personal contacts')),
-      h('label', {}, t('Undo send (seconds)'), delay),
+      tab==='General'&&h('label', {}, t('Display name'), dname), tab==='General'&&h('label', {}, t('Password'), pw),
+      tab==='Forwarding'&&h('label', {}, t('Forward to'), fwd), tab==='Forwarding'&&h('label', { class: 'row' }, keep, t('keep a copy')),
+      tab==='Access'&&features.calendars&&h('label', {},calBox,t('Calendars')),tab==='Access'&&features.contacts&&h('label', {},cardBox,t('Personal contacts')),
+      tab==='Forwarding'&&h('label', {}, t('Undo send (seconds)'), delay),
       h('button', {}, t('Save')),
-      h('button', { type: 'button', class: 'danger', onclick: async () => {
+      tab==='General'&&h('button', { type: 'button', class: 'danger', onclick: async () => {
         if (!confirm(a.address + t(' and all its mail will be deleted. This cannot be undone. Continue?'))) return
         await appApi(appId, 'DELETE', '/accounts/' + accId)
-        location.hash = '#/apps/' + appId
+        location.hash = '#/apps/' + appId + '/accounts'
       } }, t('Delete account'))),
-    h('p', {}, t('Usage: ') + quotaText(a.quota) + (a.quota.quota_bytes === null ? t(' (app default)') : '')),
-    ...(isAdmin() ? [quotaForm(appId, a, reload)] : []),
-    ...(await automationCards(appId, accId)),
+    tab==='General'&&h('p', {}, t('Usage: ') + quotaText(a.quota) + (a.quota.quota_bytes === null ? t(' (app default)') : '')),
+    ...(tab==='General'&&isAdmin() ? [quotaForm(appId, a, reload)] : []),
+    ...(tab==='Messages'?[
     h('h2', {}, t('Folders')),
     h('div', { class: 'row' }, mailboxes.map((m) => {
       const label = m.name + ' (' + m.total + (m.unread ? ', ' + m.unread + t(' unread') : '') + ')'
@@ -927,8 +971,8 @@ async function pageAccount(appId, accId, params) {
       location.hash = '#/apps/' + appId + '/accounts/' + accId + qs({ mailbox: box, q: v })
     } }, h('label', {}, t('Search'), h('input', { name: 'q', value: params.get('q') || '', placeholder: t('subject, address or text') })), h('button', {}, t('Filter'))),
     h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('From'), t('Subject'), t('Size')].map((x) => h('th', {}, x)))), body),
-    more,
-    h('p', {}, h('a', { href: '#/logs?account_id=' + accId }, t('Logs of this account'))),
+    more]:[]),
+    h('p', {}, h('a', { href: '#/apps/'+appId+'/logs?account_id=' + accId }, t('Logs of this account'))),
   )
   if (box) await load()
 }
@@ -946,7 +990,7 @@ async function pageMessage(appId, accId, msgId) {
   }
   const row = (k, v) => v ? h('tr', {}, h('th', {}, k), h('td', { class: 'mono wrap' }, v)) : ''
   $main.replaceChildren(
-    h('p', {}, h('a', { href: '#/apps/' + appId + '/accounts/' + accId }, t('← back to the account'))),
+    h('p', {}, h('a', { href: '#/apps/' + appId + '/accounts/' + accId + '?tab=messages' }, t('← back to the account'))),
     h('h1', {}, m.subject || t('(no subject)')),
     h('table', {}, h('tbody', {},
       row(t('From'), addrList(m.from)), row(t('To'), addrList(m.to)), row('Cc', addrList(m.cc)), row('Bcc', addrList(m.bcc)),
@@ -971,7 +1015,6 @@ async function pageWebhook(appId, whId) {
     appApi(appId, 'GET', '/webhooks/' + whId), appApi(appId, 'GET', '/webhooks/' + whId + '/deliveries?limit=100'),
   ])
   $main.replaceChildren(
-    h('p', {}, h('a', { href: '#/apps/' + appId }, '← ' + appSlug(appId))),
     h('h1', {}, t('Webhook deliveries')),
     h('p', { class: 'mono' }, w.url, ' ', w.enabled ? badge(t('on'), 's-active') : badge(t('off'), 's-canceled')),
     h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: async () => {
@@ -1085,7 +1128,11 @@ async function pageSetup() {
     wizard.data = { name: '', slug: '', base_addresses: [], custom_domains: [], features: Object.fromEntries(wizard.options.features.map((f) => [f, !['calendars','contacts'].includes(f) && (!cap || cap.features[f])])),
       daily_send_limit: wizard.options.defaults.daily_send_limit, max_accounts: wizard.options.defaults.max_accounts, webhook_url: '', webhook_events: ['email.delivered', 'email.bounced', 'email.received'] }
   }
-  if (wizard.result) return renderSetupResult(wizard.result)
+  if (wizard.result) {
+    const result=wizard.result
+    wizard.result=null
+    return renderSetupResult(result)
+  }
   const d = wizard.data
   const base = wizard.options.base_domain
   const cap = wizard.options.ceilings
@@ -1104,8 +1151,11 @@ async function pageSetup() {
     let edited = Boolean(d.slug)
     let timer = null
     const check = () => { clearTimeout(timer); timer = setTimeout(async () => {
+      if(!slug.isConnected)return
       if (!slug.value) { status.textContent = ''; return }
-      const r = await api('GET', '/setup/slug?slug=' + encodeURIComponent(slug.value))
+      const value=slug.value
+      const r = await api('GET', '/setup/slug?slug=' + encodeURIComponent(value)).catch(()=>null)
+      if(!r||value!==slug.value||!slug.isConnected)return
       status.replaceChildren(!r.valid ? h('span', { class: 'error' }, r.message || t('Invalid slug'))
         : r.available ? h('span', {}, t('Available. Primary address: '), h('span', { class: 'mono' }, '…@' + r.mail_domain))
         : h('span', { class: 'error' }, t('This slug is taken')))
@@ -1126,8 +1176,11 @@ async function pageSetup() {
     let timer = null
     const parseList = (v) => v.split(/[\\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean)
     const checkAddrs = () => { clearTimeout(timer); timer = setTimeout(async () => {
-      const list = parseList(addrs.value)
+      if(!addrs.isConnected)return
+      const value=addrs.value
+      const list = parseList(value)
       const res = await Promise.all(list.map((l) => api('GET', '/setup/address?local_part=' + encodeURIComponent(l), undefined, true).catch(() => ({ address: l, invalid: true }))))
+      if(!addrs.isConnected||value!==addrs.value)return
       addrStatus.replaceChildren(...res.map((r) => h('div', {}, h('span', { class: 'mono' }, r.address + ' '),
         r.invalid ? badge(t('invalid'), 's-bounced') : r.available ? badge(t('available'), 's-active') : badge(t('taken'), 's-bounced'))))
     }, 300) }
@@ -1266,10 +1319,9 @@ async function pagePasses() {
     h('form', { class: 'card', onsubmit: async (e) => {
       e.preventDefault()
       const r = await api('POST', '/passes', f.body())
-      await pagePasses()
-      showSecret(t('Invite code (shown once)'), r.code, 'secret-pass')
+      if(!await refreshCreated())return
+      showSecret(t('Invite code (shown once)'), r.code)
     } }, h('h2', {}, t('New invite')), ...f.view(), h('div', { class: 'row more' }, h('button', {}, t('Create')))),
-    h('div', { id: 'secret-pass', class: 'more' }),
     h('h2', {}, t('Invites')),
     passes.length
       ? table([t('Code'), t('Note'), t('Email'), t('Status'), t('App'), t('End'), t('Last sign-in')], passes.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/passes/' + p.id } },
@@ -1368,30 +1420,51 @@ async function pageMcp() {
 // ---------------------------------------------------------------- router
 
 ${AUDIENCE_JS}
+${CLASSIC_JS}
+let revision=0
 async function route() {
+  if(dirtySettings&&dirtySettings!==location.hash&&!confirm(t('Discard unsaved changes?'))){
+    history.replaceState(null,'',dirtySettings)
+    side.querySelector('select').value=dirtySettings.split('/')[2]
+    return
+  }
+  dirtySettings=''
   clearInterval(liveTimer); liveTimer = null
   const [path, query] = (location.hash.slice(1) || '/').split('?')
   const params = new URLSearchParams(query || '')
   const parts = path.split('/').filter(Boolean)
-  for (const a of document.querySelectorAll('#nav a')) {
-    const target = a.getAttribute('href').slice(2)
-    a.classList.toggle('active', target === (parts[0] || ''))
-  }
+  const version=++revision
+  for(const box of document.querySelectorAll('dialog[open]'))box.close()
   $main.replaceChildren(h('p', { class: 'muted' }, t('Loading…')))
   const adminOnly = ['', 'accounts', 'outbound', 'suppressions', 'passes', 'warmup', 'reports']
   if (!isAdmin() && adminOnly.includes(parts[0] || '') && !(parts[0] === 'apps')) { location.hash = '#/apps'; return }
   try {
+    const appId=parts[0]==='apps'&&parts[1]
+    if(appId)await apps()
+    if(version!==revision)return
+    if(appId&&!appsCache.some(x=>x.id===appId)){
+      navigation(null,['apps'],params)
+      throw Error(t('Unavailable'))
+    }
+    const a=appId?(await api('GET','/apps/'+appId)).app:null
+    const links=navigation(a,parts,params)
+    const key=parts[2]
+    if(a&&['templates','broadcasts'].includes(key)&&(!parts[3]||!a.features[key==='templates'?'templates':'audiences']))throw Error(t('Unavailable'))
+    if(a&&['mcp','apps'].includes(key))throw Error(t('Unavailable'))
+    if(a&&key&&!links.has(key))throw Error(t('Unavailable'))
+    if(a&&key==='audience'&&params.has('tab')&&!AUDIENCE_TABS.some(([tab,,f])=>tab===params.get('tab')&&a.features[f]!==false))throw Error(t('Unavailable'))
+    if(a&&key==='domains'&&parts[3]&&a.features.custom_domains===false)throw Error(t('Unavailable'))
     if (parts[0] === 'mcp') await pageMcp()
     else if (parts[0] === 'passes' && parts[1]) await pagePass(parts[1])
     else if (parts[0] === 'passes') await pagePasses()
     else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[4] === 'messages' && parts[5]) await pageMessage(parts[1], parts[3], parts[5])
-    else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[3]) await pageAccount(parts[1], parts[3], params)
+    else if (parts[0] === 'apps' && parts[2] === 'accounts' && parts[3]) await pageAccount(parts[1], parts[3], params,a.features)
     else if (parts[0] === 'apps' && parts[2] === 'domains' && parts[3]) await pageDomain(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[2] === 'webhooks' && parts[3]) await pageWebhook(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[2] === 'audience') await pageAudience(parts[1], params)
     else if (parts[0] === 'apps' && parts[2] === 'broadcasts' && parts[3]) await pageBroadcast(parts[1], parts[3])
     else if (parts[0] === 'apps' && parts[2] === 'templates' && parts[3]) await pageTemplate(parts[1], decodeURIComponent(parts[3]))
-    else if (parts[0] === 'apps' && parts[1]) await pageApp(parts[1])
+    else if (parts[0] === 'apps' && parts[1]) await pageApp(a,key,links,params,parts[3])
     else if (parts[0] === 'setup') await pageSetup()
     else if (parts[0] === 'apps') await pageApps()
     else if (parts[0] === 'accounts') await pageAccounts(params)
@@ -1402,8 +1475,22 @@ async function route() {
     else if (parts[0] === 'reports') await pageReports(params)
     else if (parts[0] === 'logs') await pageLogs(params)
     else await pageOverview()
+    if(version!==revision)return
+    const title=$main.querySelector('h1')
+    if(title){
+      document.title=title.textContent+' · '+BRAND
+      title.tabIndex=-1
+      window.scrollTo(0,0)
+      title.focus({preventScroll:true})
+      if(a&&parts[3]){
+        const last=document.querySelector('#crumb strong')
+        if(links.has(key))last.replaceWith(links.get(key).cloneNode(true))
+        document.querySelector('#crumb').append(h('strong',{},title.textContent))
+      }
+    }
   } catch (err) {
-    $main.replaceChildren(h('p', { class: 'error' }, t('Could not load: ') + err.message))
+    if(version!==revision)return
+    $main.replaceChildren(h('p', { class: 'error' }, t('Could not load: ') + err.message),h('button',{onclick:route},t('Retry')),h('a',{href:'#/apps'},t('All apps')))
   }
 }
 async function init() {
@@ -1413,10 +1500,22 @@ async function init() {
   if (!isAdmin()) {
     BASE = '/console/api'
     ME = await api('GET', '/me')
-    for (const a of document.querySelectorAll('#nav a[data-admin]')) a.remove()
+
   }
   window.addEventListener('hashchange', route)
   route()
 }
+new MutationObserver(()=>{
+  for(const table of $main.querySelectorAll('table')){
+    if(table.parentElement.classList.contains('scroll'))continue
+    const wrap=h('div',{class:'scroll',tabindex:0})
+    table.replaceWith(wrap)
+    wrap.append(table)
+  }
+  for(const row of $main.querySelectorAll('tr.click:not([tabindex])')){
+    row.tabIndex=0
+    row.onkeydown=e=>{if(e.target===row&&e.key==='Enter')row.click()}
+  }
+}).observe($main,{childList:true,subtree:true})
 init()
 `

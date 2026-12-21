@@ -27,7 +27,7 @@ import {
 import { DEFAULT_DAILY_SEND_LIMIT, type SetupService, setupInputSchema } from '../services/setup.js'
 import type { AppEnv } from '../types.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
-import { appDnsRecords } from './admin/apps.js'
+import { appDnsRecords, appUsage } from './admin/apps.js'
 
 type GuestEnv = AppEnv & { Variables: { pass: Pass } }
 
@@ -189,6 +189,9 @@ export function consoleApiRoutes(deps: {
     })
     return c.json({ app: serializeApp(updated) })
   })
+  router.get('/apps/:id/usage', async (c) =>
+    c.json(await appUsage(db, await ownApp(c.get('pass'), c.req.param('id')))),
+  )
   router.get('/apps/:id/dns', async (c) =>
     c.json(await appDnsRecords(db, await ownApp(c.get('pass'), c.req.param('id')), deps.mxHost)),
   )

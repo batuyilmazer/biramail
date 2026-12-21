@@ -33,7 +33,10 @@ describe('i18n', () => {
     expect(t('Sign in with email')).toBe('E-posta ile giriş')
     expect(loginHtml()).toContain('E-posta ile giriş')
     expect(loginHtml()).toContain('<html lang="tr">')
-    expect(panelHtml()).toContain('Geliştirici davetleri')
+    expect(panelHtml()).toContain('data-lang="tr"')
+    expect(panelHtml()).toContain('Çıkış')
+    // Role-specific links are rendered after whoami, not in the initial HTML.
+    expect(PANEL_JS).toContain('"Developer invites":"Geliştirici davetleri"')
     // The panel script carries the table and picks the language from the page.
     expect(PANEL_JS).toContain('"Overview":"Genel bakış"')
     expect(t('No such text')).toBe('No such text')

@@ -164,6 +164,14 @@ describe('developer passes', () => {
 
     const created = await guest('POST', `/apps/${app.id}/v1/accounts`, { local_part: 'ali' })
     expect(created.status).toBe(201)
+    expect((await guest('GET', `/apps/${admins.app.id}/usage`)).status).toBe(404)
+    expect(await (await guest('GET', `/apps/${app.id}/usage`)).json()).toEqual({
+      accounts: 1,
+      active_keys: 1,
+      used_bytes: 0,
+      sent: 0,
+      delivered: 0,
+    })
     const keys = await (await guest('GET', `/apps/${app.id}/keys`)).json()
     expect(keys.api_keys).toHaveLength(1)
 

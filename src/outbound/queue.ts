@@ -246,16 +246,20 @@ export class OutboundQueue {
 
   /** Recipients the app sent to in the last 24 hours (what the daily limit counts). */
   async countLast24h(appId: string): Promise<number> {
-    const [row] = await this.db
-      .select({ n: count() })
-      .from(outboundRecipients)
-      .innerJoin(outboundMessages, eq(outboundRecipients.messageId, outboundMessages.id))
-      .where(
-        and(
-          eq(outboundMessages.appId, appId),
-          gte(outboundMessages.createdAt, sql`now() - interval '24 hours'`),
-        ),
-      )
-    return Number(row?.n ?? 0)
+    return countRecipientsLast24h(this.db, appId)
   }
+}
+
+export async function countRecipientsLast24h(db: Db, appId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(outboundRecipients)
+    .innerJoin(outboundMessages, eq(outboundRecipients.messageId, outboundMessages.id))
+    .where(
+      and(
+        eq(outboundMessages.appId, appId),
+        gte(outboundMessages.createdAt, sql`now() - interval '24 hours'`),
+      ),
+    )
+  return Number(row?.n ?? 0)
 }
