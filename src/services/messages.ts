@@ -185,9 +185,26 @@ export class MessageStore {
   /** Newest first, keyset-paginated; optionally only one mailbox. */
   async list(
     accountId: string,
-    opts: { mailboxId?: string; q?: string; limit: number; cursor?: MessageCursor },
+    opts: {
+      mailboxId?: string
+      q?: string
+      limit: number
+      cursor?: MessageCursor
+      since?: Date
+      unread?: boolean
+      keyword?: string
+    },
   ): Promise<Message[]> {
     const conds = [eq(messages.accountId, accountId)]
+    if (opts.since)
+      conds.push(sql`${messages.receivedAt} > ${opts.since.toISOString()}::timestamptz`)
+    if (opts.unread !== undefined) {
+      const seen = sql`'$seen' = any(${messages.keywords})`
+      conds.push(opts.unread ? sql`not (${seen})` : seen)
+    }
+    if (opts.keyword) {
+      conds.push(sql`${opts.keyword.toLowerCase()} = any(${messages.keywords})`)
+    }
     if (opts.q) {
       const like = `%${opts.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
       conds.push(
@@ -210,6 +227,16 @@ export class MessageStore {
       .where(and(...conds))
       .orderBy(desc(messages.receivedAt), desc(messages.id))
       .limit(opts.limit)
+  }
+
+  /** The messages of one thread, oldest first (at most 200). */
+  async listThread(accountId: string, threadId: string): Promise<Message[]> {
+    return this.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.accountId, accountId), eq(messages.threadId, threadId)))
+      .orderBy(asc(messages.receivedAt), asc(messages.id))
+      .limit(200)
   }
 
   async get(accountId: string, id: string): Promise<Message> {

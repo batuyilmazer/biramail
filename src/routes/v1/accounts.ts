@@ -15,8 +15,10 @@ const CreateBody = z.object({
   /** A verified custom domain of the app; default its primary domain. */
   domain: z.string().trim().toLowerCase().max(253).optional(),
   display_name: displayNameSchema.optional(),
-  /** Omit to let the service generate one; it is returned once. */
+  /** Omit to let the service generate one; it is returned once. Agents have none. */
   password: passwordSchema.optional(),
+  /** `agent`: a mailbox an AI works in through the API/MCP (no password, no IMAP login). */
+  kind: z.enum(['person', 'agent']).default('person'),
 })
 function updateBody(maxForwardTargets: number) {
   const forwarding = z
@@ -70,6 +72,7 @@ export function v1AccountRoutes(
         domain: body.domain,
         displayName: body.display_name,
         password: body.password,
+        kind: body.kind,
       })
       return c.json(
         {

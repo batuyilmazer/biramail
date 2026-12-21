@@ -4,10 +4,21 @@ import { featurePatchSchema } from '../lib/features.js'
 import { publicUrlSchema } from '../lib/safe-http.js'
 import { createPassSchema, updatePassSchema } from '../services/passes.js'
 import { setupInputSchema } from '../services/setup.js'
+import { WarmupPatch } from '../services/warmup.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
 
-/** Who is connected: the admin, a guest (pass holder) or one app (its API key). */
-export type McpScope = 'admin' | 'guest' | 'app'
+/** Who is connected: the admin, a guest (pass holder), one app (its API key) or one mailbox. */
+export type McpScope = 'admin' | 'guest' | 'app' | 'mailbox'
+
+/** A mailbox grant: the mailbox, and whether (and how much) the AI may send. */
+export interface MailboxGrant {
+  accountId: string
+  canSend: boolean
+  /** Counts one send against the daily limit; false when the limit is reached. */
+  takeSend: () => Promise<boolean>
+  /** Gives a counted send back when it failed. */
+  returnSend: () => Promise<void>
+}
 
 /** Calls the service's own HTTP API as the connected identity. */
 export type ApiCall = (
@@ -152,6 +163,13 @@ function managerTools(scope: 'admin' | 'guest') {
         domain: z.string().max(253).optional(),
         display_name: z.string().max(200).optional(),
         password: z.string().min(12).max(128).optional(),
+        kind: z
+          .enum(['person', 'agent'])
+          .optional()
+          .describe(
+            'agent: a mailbox for an AI agent (e.g. support@), worked with the mail tools; ' +
+              'no password, no IMAP login. Subscribe to email.received with a webhook to react.',
+          ),
       }),
       run: ({ app_id, ...body }, call) => call('POST', tenant(app_id, '/accounts'), body),
     }),
@@ -250,6 +268,21 @@ function managerTools(scope: 'admin' | 'guest') {
         input: appId,
         run: (a, call) => call('POST', `/apps/${a.app_id}/resume`),
       }),
+      get_warmup: define({
+        description:
+          "IP warm-up: settings, today's budget, real vs seed mail, inbox/spam placement of the " +
+          'last days and paused receivers.',
+        input: z.object({}),
+        readOnly: true,
+        run: (_a, call) => call('GET', '/warmup'),
+      }),
+      update_warmup: define({
+        description:
+          'Change IP warm-up settings: start_date, schedule ("1:50,2:100,..."), seeding_enabled, ' +
+          'volume_mode/volume_value, per_seed_cap, taper_enabled.',
+        input: WarmupPatch,
+        run: (a, call) => call('PATCH', '/warmup', a),
+      }),
       list_passes: define({
         description: 'List developer invites (passes) with their guests and app counts.',
         input: z.object({}),
@@ -273,7 +306,340 @@ function managerTools(scope: 'admin' | 'guest') {
       }),
     })
   }
+  // Everything an app key can manage, per app (decision A2: but never the mail itself).
+  const skip = new Set([...NOT_FOR_MANAGERS, ...Object.keys(mailTools())])
+  for (const [name, def] of Object.entries(appTools())) {
+    if (name in tools || skip.has(name)) continue
+    tools[name] = forApp(def)
+  }
   return tools
+}
+
+/** App tools a manager gets per app; mail tools stay out (decision A2). */
+const NOT_FOR_MANAGERS = new Set([
+  'get_app',
+  'send_email',
+  'get_email',
+  'list_emails',
+  'send_magic_link',
+  'verify_magic_link',
+])
+/** An app tool for managers: takes app_id and calls that app's tenant routes. */
+function forApp(def: ToolDef<z.ZodObject>): ToolDef<z.ZodObject> {
+  return {
+    ...def,
+    description: `${def.description} (per app)`,
+    input: appId.extend(def.input.shape),
+    run: ({ app_id, ...rest }, call) =>
+      def.run(rest, (method, path, body) => call(method, `/apps/${app_id}/v1${path}`, body)),
+  }
+}
+
+const TEXT_TYPES = /^(text\/|application\/(json|xml|csv|x-yaml|yaml)\b)/i
+/** Attachments larger than this are not inlined into a tool result. */
+const MAX_TOOL_ATTACHMENT = 5 * 1024 * 1024
+
+const attachmentInput = z.object({
+  filename: z.string().min(1).max(255),
+  content: z.string().describe('Base64 file content'),
+  content_type: z.string().max(255).optional(),
+})
+const addresses = z.array(z.string().max(320)).max(50)
+/** A triage label, stored as an IMAP/JMAP keyword (clients show it as a tag). */
+const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, 'letters, digits, - and _')
+
+/**
+ * Mail-client tools on mailboxes: search and read, threads, attachments, flags and folders,
+ * reply, forward and drafts. With `accountId` every tool works on that one mailbox (a mailbox
+ * grant) and takes no `account_id`.
+ */
+export function mailTools(opts: { accountId?: string; grant?: MailboxGrant } = {}) {
+  const grant = opts.grant
+  const fixed = grant?.accountId ?? opts.accountId
+  /** Mailbox grants without send permission only save drafts. */
+  const draftsOnly = Boolean(grant && !grant.canSend)
+  const limited = <A extends object>(
+    run: (a: A, call: ApiCall) => ReturnType<ApiCall>,
+    sends: (a: object) => boolean = () => true,
+  ) =>
+    grant?.canSend
+      ? async (a: A, call: ApiCall) => {
+          if (!sends(a)) return run(a, call)
+          if (!(await grant.takeSend())) {
+            return {
+              ok: false,
+              status: 429,
+              body: {
+                error: {
+                  code: 'ai_send_limit',
+                  message:
+                    'The daily send limit of this connection is reached. Save a draft instead.',
+                },
+              },
+            }
+          }
+          const r = await run(a, call)
+          if (!r.ok) await grant.returnSend()
+          return r
+        }
+      : run
+  const base = fixed
+    ? z.object({})
+    : z.object({ account_id: uuid.describe('The mailbox (account) id, see list_accounts') })
+  const acct = (a: object) => `/accounts/${fixed ?? (a as { account_id?: string }).account_id}`
+  const strip = (a: object) => {
+    const { account_id: _ignored, ...rest } = a as Record<string, unknown>
+    return rest
+  }
+  const mailbox = z
+    .string()
+    .max(64)
+    .describe('Mailbox role (inbox, sent, drafts, junk, trash, archive), name or id')
+  const body = {
+    text: z.string().optional().describe('Plain text body'),
+    html: z.string().optional(),
+    attachments: z.array(attachmentInput).max(20).optional(),
+  }
+  const mode = draftsOnly
+    ? z
+        .enum(['draft'])
+        .default('draft')
+        .describe('This connection may not send: the message is saved in Drafts')
+    : z
+        .enum(['send', 'draft'])
+        .default('send')
+        .describe('send it now, or only save it in Drafts for a person to review')
+  const isSend = (a: object) => (a as { mode?: string }).mode !== 'draft'
+
+  return {
+    list_mailboxes: define({
+      description: 'Folders of the mailbox with total and unread counts.',
+      input: base,
+      readOnly: true,
+      run: (a, call) => call('GET', `${acct(a)}/mailboxes`),
+    }),
+    list_messages: define({
+      description:
+        'Messages, newest first, with sender, subject, preview and keywords ($seen = read, ' +
+        '$flagged = starred). Filter by mailbox and search with q (subject, addresses and body; ' +
+        'every word must match). Page with next_cursor.',
+      input: base.extend({
+        mailbox: mailbox.optional(),
+        q: z.string().min(1).max(200).optional().describe('Search words'),
+        since: z
+          .string()
+          .max(40)
+          .optional()
+          .describe(
+            'Only mail received after this ISO time, e.g. for a briefing since the last one',
+          ),
+        unread: z.boolean().optional().describe('true: only unread, false: only read'),
+        label: label.optional().describe('Only messages with this label'),
+        limit: z.number().int().min(1).max(100).default(20),
+        cursor: z.string().max(200).optional(),
+      }),
+      readOnly: true,
+      run: ({ label: keyword, ...a }, call) =>
+        call('GET', `${acct(a)}/messages${qs({ ...strip(a), keyword })}`),
+    }),
+    get_message: define({
+      description: 'One message with its text and html body and attachment list.',
+      input: base.extend({ message_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `${acct(a)}/messages/${a.message_id}`),
+    }),
+    get_thread: define({
+      description: 'The whole conversation of a message (thread_id), oldest first, with text.',
+      input: base.extend({ thread_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `${acct(a)}/threads/${a.thread_id}`),
+    }),
+    get_attachment: define({
+      description:
+        "An attachment by its position in get_message's attachments (from 0). Text files come " +
+        'back as text, others as base64 (up to 5 MB).',
+      input: base.extend({ message_id: uuid, index: z.number().int().min(0).max(999) }),
+      readOnly: true,
+      run: async (a, call) => {
+        const r = await call(
+          'GET',
+          `${acct(a)}/messages/${a.message_id}/attachments/${a.index}?encoding=base64`,
+        )
+        if (!r.ok) return r
+        const att = r.body as {
+          filename: string
+          content_type: string
+          size: number
+          content: string
+        }
+        if (att.size > MAX_TOOL_ATTACHMENT) {
+          const { content: _c, ...meta } = att
+          return {
+            ok: false,
+            status: 413,
+            body: { error: { code: 'too_large', message: 'Attachment is over 5 MB' }, ...meta },
+          }
+        }
+        if (TEXT_TYPES.test(att.content_type)) {
+          const { content, ...meta } = att
+          return { ...r, body: { ...meta, text: Buffer.from(content, 'base64').toString('utf8') } }
+        }
+        return r
+      },
+    }),
+    update_message: define({
+      description:
+        'Mark read or unread, star or unstar, add or remove triage labels, or move a message ' +
+        'to another mailbox.',
+      input: base.extend({
+        message_id: uuid,
+        seen: z.boolean().optional(),
+        flagged: z.boolean().optional(),
+        move_to: mailbox.optional(),
+        add_labels: z.array(label).max(20).optional().describe('Triage labels, e.g. needs-reply'),
+        remove_labels: z.array(label).max(20).optional(),
+      }),
+      run: async (a, call) => {
+        const path = `${acct(a)}/messages/${a.message_id}`
+        const cur = await call('GET', path)
+        if (!cur.ok) return cur
+        const msg = (cur.body as { message: { keywords: string[] } }).message
+        const kw = new Set(msg.keywords)
+        for (const [flag, on] of [
+          ['$seen', a.seen],
+          ['$flagged', a.flagged],
+        ] as const) {
+          if (on === true) kw.add(flag)
+          if (on === false) kw.delete(flag)
+        }
+        for (const l of a.add_labels ?? []) kw.add(l.toLowerCase())
+        for (const l of a.remove_labels ?? []) kw.delete(l.toLowerCase())
+        const patch: { keywords: string[]; mailbox_ids?: string[] } = { keywords: [...kw] }
+        if (a.move_to) {
+          const boxes = await call('GET', `${acct(a)}/mailboxes`)
+          if (!boxes.ok) return boxes
+          const want = a.move_to.toLowerCase()
+          const list = (
+            boxes.body as { mailboxes: { id: string; name: string; role: string | null }[] }
+          ).mailboxes
+          const box = list.find(
+            (b) => b.id === a.move_to || b.role === want || b.name.toLowerCase() === want,
+          )
+          if (!box) {
+            return {
+              ok: false,
+              status: 404,
+              body: { error: { code: 'not_found', message: `No mailbox ${a.move_to}` } },
+            }
+          }
+          patch.mailbox_ids = [box.id]
+        }
+        return call('PATCH', path, patch)
+      },
+    }),
+    delete_message: define({
+      description: 'Delete a message permanently (move_to trash with update_message is undoable).',
+      input: base.extend({ message_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `${acct(a)}/messages/${a.message_id}`),
+    }),
+    reply_message: define({
+      description:
+        'Reply from this mailbox: Re: subject and threading headers are set, the original is ' +
+        'quoted below text. reply_all also answers the other To and Cc recipients.',
+      input: base.extend({
+        message_id: uuid,
+        ...body,
+        reply_all: z.boolean().default(false),
+        quote: z.boolean().default(true),
+        mode,
+      }),
+      run: limited(
+        ({ message_id, ...a }, call) =>
+          call('POST', `${acct(a)}/messages/${message_id}/reply`, strip(a)),
+        isSend,
+      ),
+    }),
+    forward_message: define({
+      description: 'Forward a message (the original is attached) with an optional note.',
+      input: base.extend({
+        message_id: uuid,
+        to: addresses.min(1),
+        cc: addresses.optional(),
+        bcc: addresses.optional(),
+        ...body,
+        mode,
+      }),
+      run: limited(
+        ({ message_id, ...a }, call) =>
+          call('POST', `${acct(a)}/messages/${message_id}/forward`, strip(a)),
+        isSend,
+      ),
+    }),
+    create_draft: define({
+      description:
+        'Save a new message in Drafts (it is not sent). Recipients may be empty; ' +
+        'in_reply_to_id makes it a reply in that thread.',
+      input: base.extend({
+        to: addresses.default([]),
+        cc: addresses.optional(),
+        bcc: addresses.optional(),
+        subject: z.string().max(998).default(''),
+        ...body,
+        in_reply_to_id: uuid.optional(),
+      }),
+      run: (a, call) => call('POST', `${acct(a)}/drafts`, strip(a)),
+    }),
+    ...(draftsOnly
+      ? {}
+      : {
+          send_draft: define({
+            description: 'Send a draft from Drafts and remove it there.',
+            input: base.extend({ message_id: uuid }),
+            destructive: true,
+            run: limited((a, call) => call('POST', `${acct(a)}/drafts/${a.message_id}/send`)),
+          }),
+        }),
+    ...(grant?.canSend
+      ? {
+          send_message: define({
+            description: 'Send a new message from this mailbox (counts against the daily limit).',
+            input: z.object({
+              to: addresses.min(1),
+              cc: addresses.optional(),
+              bcc: addresses.optional(),
+              subject: z.string().max(998),
+              ...body,
+            }),
+            destructive: true,
+            run: limited(async (a, call) => {
+              const me = await call('GET', acct(a))
+              if (!me.ok) return me
+              const { address, display_name } = (
+                me.body as { account: { address: string; display_name: string | null } }
+              ).account
+              const from = display_name
+                ? `"${display_name.replace(/["\\]/g, '')}" <${address}>`
+                : address
+              return call('POST', '/emails', { from, ...a })
+            }),
+          }),
+        }
+      : {}),
+  }
+}
+
+/** Tools of a mailbox grant: that mailbox's mail, nothing else of the app. */
+function mailboxTools(grant: MailboxGrant) {
+  return {
+    get_mailbox: define({
+      description: 'The connected mailbox: address, name, quota and settings.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', `/accounts/${grant.accountId}`),
+    }),
+    ...mailTools({ grant }),
+  }
 }
 
 /** Tools for one app's code (API key): what the /v1 API does. */
@@ -355,12 +721,21 @@ function appTools() {
       run: (_a, call) => call('GET', '/accounts?limit=200'),
     }),
     create_account: define({
-      description: 'Open a mailbox. Without a password one is generated and returned once.',
+      description:
+        'Open a mailbox (or an AI agent mailbox with kind: agent). Without a password one is ' +
+        'generated and returned once.',
       input: z.object({
         local_part: z.string().max(64),
         domain: z.string().max(253).optional(),
         display_name: z.string().max(200).optional(),
         password: z.string().min(12).max(128).optional(),
+        kind: z
+          .enum(['person', 'agent'])
+          .optional()
+          .describe(
+            'agent: a mailbox for an AI agent (e.g. support@), worked with the mail tools; ' +
+              'no password, no IMAP login. Subscribe to email.received with a webhook to react.',
+          ),
       }),
       run: (a, call) => call('POST', '/accounts', a),
     }),
@@ -383,26 +758,7 @@ function appTools() {
       destructive: true,
       run: (a, call) => call('DELETE', `/accounts/${a.account_id}`),
     }),
-    list_messages: define({
-      description: "Messages in an account's mailbox (default inbox), newest first.",
-      input: z.object({
-        account_id: uuid,
-        mailbox: z
-          .string()
-          .max(64)
-          .optional()
-          .describe('Mailbox role or name, e.g. inbox, sent, junk'),
-        limit: z.number().int().min(1).max(100).default(20),
-      }),
-      readOnly: true,
-      run: ({ account_id, ...q }, call) => call('GET', `/accounts/${account_id}/messages${qs(q)}`),
-    }),
-    get_message: define({
-      description: 'One message with its text and html body.',
-      input: z.object({ account_id: uuid, message_id: uuid }),
-      readOnly: true,
-      run: (a, call) => call('GET', `/accounts/${a.account_id}/messages/${a.message_id}`),
-    }),
+    ...mailTools(),
     list_domains: define({
       description: "The app's own domains.",
       input: z.object({}),
@@ -469,6 +825,42 @@ function appTools() {
       description: 'Claim <local_part>@<base domain> as a send address (needs base domain access).',
       input: z.object({ local_part: z.string().max(64) }),
       run: (a, call) => call('POST', '/addresses', a),
+    }),
+    release_address: define({
+      description: 'Give a claimed @base-domain send address back.',
+      input: z.object({ address_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/addresses/${a.address_id}`),
+    }),
+    delete_domain: define({
+      description: 'Remove an own domain (its mailboxes stop receiving there).',
+      input: z.object({ domain_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/domains/${a.domain_id}`),
+    }),
+    list_invites: define({
+      description: 'Invite codes for opening mailboxes, with their uses.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/invites'),
+    }),
+    revoke_invite: define({
+      description: 'Revoke an invite code.',
+      input: z.object({ invite_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/invites/${a.invite_id}`),
+    }),
+    delete_template: define({
+      description: 'Delete a stored template.',
+      input: z.object({ name: z.string().min(1).max(100) }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/templates/${encodeURIComponent(a.name)}`),
+    }),
+    get_vacation: define({
+      description: "A mailbox's auto-reply (vacation) setting.",
+      input: z.object({ account_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/accounts/${a.account_id}/vacation`),
     }),
     ...audienceTools(),
   }
@@ -662,10 +1054,19 @@ function audienceTools() {
 }
 
 /** Registers the scope's tools; each calls the HTTP API as the connected identity. */
-export function registerTools(server: McpServer, scope: McpScope, call: ApiCall): void {
-  const tools: Record<string, ToolDef<z.ZodObject>> = scope === 'app'
-    ? appTools()
-    : managerTools(scope)
+export function registerTools(
+  server: McpServer,
+  scope: McpScope,
+  call: ApiCall,
+  grant?: MailboxGrant,
+): void {
+  const tools: Record<string, ToolDef<z.ZodObject>> = scope === 'mailbox' && grant
+    ? mailboxTools(grant)
+    : scope === 'app'
+      ? appTools()
+      : scope === 'mailbox'
+        ? {}
+        : managerTools(scope)
   for (const [name, t] of Object.entries(tools)) {
     server.registerTool(
       name,

@@ -481,6 +481,11 @@ paths:
                   }
                 display_name: { type: [string, "null"], maxLength: 200 }
                 password: { type: string, minLength: 12 }
+                kind:
+                  type: string
+                  enum: [person, agent]
+                  default: person
+                  description: "`agent`: a mailbox an AI works in through the API or MCP; no password and no IMAP/JMAP/SMTP login."
       responses:
         "201":
           description: Created.
@@ -719,6 +724,24 @@ paths:
             description: "Search subject, addresses and body text (full text; every word must match as a word prefix).",
             schema: { type: string, maxLength: 200 },
           }
+        - {
+            name: since,
+            in: query,
+            description: "Only messages received after this time (ISO 8601 with offset).",
+            schema: { type: string, format: date-time },
+          }
+        - {
+            name: unread,
+            in: query,
+            description: "`true`: only messages without `$seen`; `false`: only read ones.",
+            schema: { type: string, enum: ["true", "false"] },
+          }
+        - {
+            name: keyword,
+            in: query,
+            description: "Only messages with this keyword (label).",
+            schema: { type: string },
+          }
       responses:
         "200":
           description: A page of messages.
@@ -835,6 +858,155 @@ paths:
           content:
             message/rfc822:
               schema: { type: string, format: binary }
+  /v1/accounts/{id}/messages/{messageId}/attachments/{index}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+      - {
+          name: index,
+          in: path,
+          required: true,
+          description: "Position in the message's `attachments` list, from 0.",
+          schema: { type: integer, minimum: 0 },
+        }
+    get:
+      operationId: getAttachment
+      tags: [Messages]
+      summary: Download an attachment
+      responses:
+        "200":
+          description: The attachment bytes, with its content type and file name.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/accounts/{id}/threads/{threadId}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: threadId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getThread
+      tags: [Messages]
+      summary: Get a conversation
+      description: All messages of the thread (at most 200), oldest first, with their text bodies.
+      responses:
+        "200":
+          description: The thread.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread_id: { type: string, format: uuid }
+                  messages:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Message"
+                        - type: object
+                          properties:
+                            text: { type: [string, "null"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/accounts/{id}/messages/{messageId}/reply:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: replyToMessage
+      tags: [Messages]
+      summary: Reply to a message
+      description: >-
+        Sends (or, with `mode: draft`, stores in Drafts) a reply from the account: `Re:` subject,
+        In-Reply-To and References headers, sent to Reply-To or From (`reply_all` adds the other
+        To and Cc recipients). Sent replies are filed in Sent and go through the normal sending
+        checks.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string }
+                html: { type: string }
+                attachments:
+                  { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Attachment" } }
+                reply_all: { type: boolean, default: false }
+                quote:
+                  {
+                    type: boolean,
+                    default: true,
+                    description: "Quote the original below the text body.",
+                  }
+                mode: { type: string, enum: [send, draft], default: send }
+      responses:
+        "201": { $ref: "#/components/responses/MailAction" }
+  /v1/accounts/{id}/messages/{messageId}/forward:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: forwardMessage
+      tags: [Messages]
+      summary: Forward a message
+      description: The original is attached as `forwarded.eml` (message/rfc822).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: array, minItems: 1, maxItems: 50, items: { type: string } }
+                cc: { type: array, maxItems: 50, items: { type: string } }
+                bcc: { type: array, maxItems: 50, items: { type: string } }
+                text: { type: string }
+                html: { type: string }
+                attachments:
+                  { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Attachment" } }
+                mode: { type: string, enum: [send, draft], default: send }
+      responses:
+        "201": { $ref: "#/components/responses/MailAction" }
+  /v1/accounts/{id}/drafts:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: createDraft
+      tags: [Messages]
+      summary: Save a draft
+      description: Stores a message in Drafts with the `$draft` keyword. Recipients may be empty.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to: { type: array, maxItems: 50, items: { type: string } }
+                cc: { type: array, maxItems: 50, items: { type: string } }
+                bcc: { type: array, maxItems: 50, items: { type: string } }
+                subject: { type: string }
+                text: { type: string }
+                html: { type: string }
+                attachments:
+                  { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Attachment" } }
+                in_reply_to_id:
+                  { type: string, format: uuid, description: "Message this draft replies to." }
+      responses:
+        "201": { $ref: "#/components/responses/MailAction" }
+  /v1/accounts/{id}/drafts/{messageId}/send:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: sendDraft
+      tags: [Messages]
+      summary: Send a draft
+      description: Sends the draft as a new message and deletes it from Drafts.
+      responses:
+        "201": { $ref: "#/components/responses/MailAction" }
+        "422": { description: "The message is not a draft (`not_a_draft`) or has no recipients." }
 
   /v1/contacts:
     get:
@@ -2372,6 +2544,17 @@ components:
         key with a different body gets `422`; while the first request runs, `409`.
       schema: { type: string, minLength: 1, maxLength: 256 }
   responses:
+    MailAction:
+      description: >-
+        `sent` (the queued email, see `GET /v1/emails/{id}`) or, for drafts, `draft` (the stored
+        message).
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              sent: { type: object, properties: { id: { type: string, format: uuid } } }
+              draft: { $ref: "#/components/schemas/Message" }
     RenderedEmail:
       description: The rendered email.
       content:
@@ -2418,6 +2601,13 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    Attachment:
+      type: object
+      required: [filename, content]
+      properties:
+        filename: { type: string }
+        content: { type: string, contentEncoding: base64 }
+        content_type: { type: string }
     Error:
       type: object
       required: [error]
@@ -2911,6 +3101,7 @@ components:
         address: { type: string, example: ali@shop.example.com }
         local_part: { type: string }
         display_name: { type: [string, "null"] }
+        kind: { type: string, enum: [person, agent] }
         forwarding:
           type: object
           properties:

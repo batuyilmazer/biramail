@@ -4,13 +4,14 @@ import type { Alerter } from '../alerts/alerter.js'
 import type { Db } from '../db/client.js'
 import {
   type App,
+  messages,
   type OutboundMessage,
   outboundMessages,
   outboundRecipients,
   suppressions,
 } from '../db/schema.js'
 import { tf } from '../i18n/index.js'
-import { ApiError } from '../lib/errors.js'
+import { ApiError, notFound } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import { assertOwnAddress } from '../services/domains.js'
 import type { SpamChecker, SpamResult } from '../smtp/spam.js'
@@ -23,6 +24,7 @@ export interface EnqueueInput {
   /** Message id chosen in advance (tracking links carry it); default a new one. */
   id?: string
   app: App
+  draftId?: string
   accountId?: string | null
   /** SMTP MAIL FROM. Must be an address of the app's mail domain. */
   mailFrom: string
@@ -183,6 +185,22 @@ export class OutboundQueue {
     const blobId = await this.blobs.put(signed)
 
     return this.db.transaction(async (tx) => {
+      // Consume the draft atomically with enqueue. A concurrent send cannot
+      // delete the same row, and a failed insert leaves the draft intact.
+      if (input.draftId) {
+        if (!input.accountId) throw new Error('Missing draft account')
+        const [deleted] = await tx
+          .delete(messages)
+          .where(
+            and(
+              eq(messages.id, input.draftId),
+              eq(messages.accountId, input.accountId),
+              sql`'$draft' = any(${messages.keywords})`,
+            ),
+          )
+          .returning({ id: messages.id })
+        if (!deleted) throw notFound('Draft')
+      }
       const [message] = await tx
         .insert(outboundMessages)
         .values({

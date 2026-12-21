@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { sql } from 'drizzle-orm'
+import { asc, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { AdminSessions, GuestSessions } from './admin/session.js'
@@ -7,7 +7,9 @@ import type { Alerter } from './alerts/alerter.js'
 import { AudienceTokens } from './audiences/tokens.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
+import { mailAccounts } from './db/schema.js'
 import { t, tf } from './i18n/index.js'
+import { AccountAuthenticator } from './jmap/auth.js'
 import { setBaseDomain } from './lib/base-domain.js'
 import { brandName } from './lib/brand.js'
 import { ApiError } from './lib/errors.js'
@@ -64,6 +66,7 @@ import { type DomainResolver, DomainService } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
 import { MagicLinkService } from './services/magic-links.js'
+import { MailActions } from './services/mail-actions.js'
 import { MessageStore } from './services/messages.js'
 import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
@@ -158,6 +161,7 @@ export function createApp({
     { tokens: trackingTokens, baseUrl: publicApiUrl },
   )
   const invites = new InviteService(db, accounts, { emails, queue })
+  const inviteRoutes = v1InviteRoutes(invites)
   const warmup = warmupDep ?? new WarmupService(db)
   const app = new Hono<AppEnv>()
 
@@ -184,7 +188,12 @@ export function createApp({
   const accountRoutes = v1AccountRoutes(accounts, {
     maxForwardTargets: config.FORWARD_MAX_TARGETS,
   })
-  const messageRoutes = v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES)
+  const messageRoutes = v1MessageRoutes(
+    accounts,
+    store,
+    config.MAX_MESSAGE_BYTES,
+    new MailActions(store, emails),
+  )
   const accountSettingsRoutes = v1AccountSettingsRoutes(accounts, db)
   const domains = new DomainService(db, {
     mailBaseDomain: config.MAIL_BASE_DOMAIN,
@@ -279,6 +288,20 @@ export function createApp({
       passes,
       apps,
       logger,
+      mailboxAuth: new AccountAuthenticator(db),
+      mailboxesOf: async (appIds) =>
+        appIds.length
+          ? db
+              .select({
+                id: mailAccounts.id,
+                appId: mailAccounts.appId,
+                address: mailAccounts.address,
+              })
+              .from(mailAccounts)
+              .where(inArray(mailAccounts.appId, appIds))
+              .orderBy(asc(mailAccounts.address))
+              .limit(500)
+          : [],
     }),
   )
   app.route(
@@ -295,6 +318,19 @@ export function createApp({
       extraTokens: async (token) => {
         const sub = await oauth.verifyAccess(token)
         if (!sub) return null
+        if (sub.accountId && sub.appId) {
+          const grantId = sub.grant.id
+          return {
+            scope: 'mailbox',
+            subject: sub.appId,
+            mailbox: {
+              accountId: sub.accountId,
+              canSend: sub.grant.canSend,
+              takeSend: () => oauth.takeSend(grantId),
+              returnSend: () => oauth.returnSend(grantId),
+            },
+          }
+        }
         if (sub.appId) return { scope: 'app', subject: sub.appId }
         return sub.role === 'admin'
           ? { scope: 'admin' }
@@ -328,6 +364,7 @@ export function createApp({
         ['/segments', segmentRoutes],
         ['/forms', formRoutes],
         ['/broadcasts', broadcastRoutes],
+        ['/invites', inviteRoutes],
       ],
     }),
   )
@@ -367,6 +404,7 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/segments', segmentRoutes)
   app.route('/admin/apps/:appId/v1/forms', formRoutes)
   app.route('/admin/apps/:appId/v1/broadcasts', broadcastRoutes)
+  app.route('/admin/apps/:appId/v1/invites', inviteRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -430,7 +468,7 @@ export function createApp({
   app.route('/v1/accounts', messageRoutes)
   app.route('/v1/accounts', accountSettingsRoutes)
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES, templates))
-  app.route('/v1/invites', v1InviteRoutes(invites))
+  app.route('/v1/invites', inviteRoutes)
   app.route('/v1/templates', templateRoutes)
   app.route('/v1/contacts', contactRoutes)
   app.route('/v1/topics', topicRoutes)

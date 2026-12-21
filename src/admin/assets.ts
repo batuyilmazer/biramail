@@ -101,6 +101,7 @@ button.link{background:none;border:none;color:var(--muted);padding:0}
 pre{margin:.3rem 0 0;white-space:pre-wrap;word-break:break-word;font-size:.8rem}
 .more{margin-top:.8rem}
 #toast{position:fixed;bottom:1rem;right:1rem;background:var(--fg);color:var(--bg);padding:.6rem 1rem;border-radius:8px;max-width:480px}
+.login-card:not(:has(option[value^="mailbox:"]:checked)) .mailbox-send{display:none}
 .login{display:grid;place-items:center;min-height:100vh}.login-col{display:flex;flex-direction:column;gap:1rem;width:360px;padding:1rem}.login-card{display:flex;flex-direction:column;gap:.8rem}.login-card h2{margin:0}.ok{color:var(--ok)}
 .steps{display:flex;gap:1rem;list-style:none;padding:0;margin:0 0 1rem;flex-wrap:wrap;counter-reset:s}
 .steps li{color:var(--muted);counter-increment:s}.steps li::before{content:counter(s) '. '}
@@ -1339,7 +1340,7 @@ async function pageMcp() {
     grants.length
       ? table([t('Client'), t('Redirect URL'), t('Access'), t('Last used'), ''], grants.map((g) => h('tr', {},
         h('td', {}, g.client_name || g.client_id), h('td', { class: 'mono' }, g.redirect_host || ''),
-        h('td', {}, g.app_id ? t('single app') : g.role === 'admin' ? t('administrator') : t('all apps')),
+        h('td', {}, g.account_id ? t('one mailbox') + ' · ' + (g.can_send ? t('may send') : t('drafts only')) : g.app_id ? t('single app') : g.role === 'admin' ? t('administrator') : t('all apps')),
         h('td', {}, fmtTime(g.last_used_at)),
         h('td', {}, h('button', { class: 'danger', onclick: async () => { if (!confirm(t('Disconnect this client?'))) return; await api('DELETE', '/oauth/grants/' + g.id); pageMcp() } }, t('Disconnect'))))))
       : h('p', { class: 'muted' }, t('No connected clients yet.')),
