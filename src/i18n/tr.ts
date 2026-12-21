@@ -26,6 +26,7 @@ export const TR: Record<string, string> = {
   Management: 'Yönetim',
   Developer: 'Geliştirici',
   'Switch app': 'Uygulama değiştir',
+  'Manage all apps': 'Tüm uygulamaları yönet',
   Close: 'Kapat',
   General: 'Genel',
   Menu: 'Menü',

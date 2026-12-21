@@ -1425,7 +1425,6 @@ let revision=0
 async function route() {
   if(dirtySettings&&dirtySettings!==location.hash&&!confirm(t('Discard unsaved changes?'))){
     history.replaceState(null,'',dirtySettings)
-    side.querySelector('select').value=dirtySettings.split('/')[2]
     return
   }
   dirtySettings=''

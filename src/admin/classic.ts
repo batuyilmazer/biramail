@@ -6,9 +6,18 @@ main a{color:var(--accent);text-underline-offset:3px}
 main h1[tabindex="-1"]:focus{outline:none}
 main h1+span.muted{display:block;margin-top:7px;font-size:13px}
 #crumb strong{color:var(--fg)}
-#nav .switch label{flex:1;font-weight:400;font-size:11px;padding-left:2px}
-#nav .switch select{color:var(--fg);width:100%;font-size:13px}
-#nav .switch small{font-size:11px;padding-left:4px}
+#nav .app-switcher{position:relative;margin-bottom:15px}
+#nav .switch-trigger{display:flex;align-items:center;gap:10px;width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font-size:13px;text-align:left}
+#nav .switch-trigger:hover,#nav .switch-trigger[aria-expanded="true"]{background:var(--hover)}
+#nav .switch-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nav .switch-trigger[aria-expanded="true"] svg{transform:rotate(180deg)}
+#nav .switch-menu{position:absolute;top:calc(100% + 5px);inset-inline:0;z-index:3;padding:5px;background:var(--card);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 24px #0003}
+#nav .switch-menu h3{margin:7px 8px 6px;text-transform:none;letter-spacing:normal;font-size:11px}
+#nav .switch-options{max-height:min(240px,40dvh);overflow:auto}
+#nav .switch-options a{padding:7px;gap:8px}
+#nav .switch-options .avatar{width:26px;height:26px;font-size:11px}
+#nav .switch-options [aria-current]{background:var(--soft);color:var(--accent);font-weight:650}
+#nav .switch-menu .manage-apps{margin-top:5px;border-top:1px solid var(--line);padding:10px 7px 6px;border-radius:0 0 6px 6px;font-size:12px}
 .shell .avatar{background:#efe9f9;color:#654299}
 .kpis.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
 .kpis .stat{padding:19px}
@@ -57,9 +66,8 @@ aside{height:100dvh;position:sticky;top:0;background:var(--card);border-right:1p
 #nav h3{font-size:10px;text-transform:uppercase;letter-spacing:.045em;color:var(--muted);margin:19px 11px 6px}
 #nav a,.quick a{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:6px;color:var(--fg);text-decoration:none}
 #nav a:hover,.quick a:hover,tr.click:hover{background:var(--hover)}
-#nav [aria-current]{background:var(--soft);color:var(--accent);font-weight:650}
-.switch,aside details{padding:9px;border:1px solid var(--line);border-radius:8px}
-.switch select{flex:1;min-width:0;border:none;padding:2px;font-weight:600}
+#nav > [aria-current]{background:var(--soft);color:var(--accent);font-weight:650}
+aside details{padding:9px;border:1px solid var(--line);border-radius:8px}
 aside details{margin-top:16px;font-size:12px}summary{cursor:pointer}
 header{height:60px;padding:0 32px;font-size:12px;gap:12px}
 #crumb{display:flex;align-items:center;gap:9px;overflow:auto;white-space:nowrap}
@@ -122,7 +130,7 @@ export const CLASSIC_JS = `
 const side=document.querySelector('aside'), drawer=document.querySelector('#drawer')
 document.querySelector('#menu').onclick=()=>{drawer.append(side);drawer.showModal()}
 document.querySelector('#closeMenu').onclick=()=>drawer.close()
-drawer.onclose=()=>{document.body.prepend(side);if(!drawer.open&&document.activeElement===document.body)document.querySelector('#menu').focus()}
+drawer.onclose=()=>{closeAppSwitcher();document.body.prepend(side);if(!drawer.open&&document.activeElement===document.body)document.querySelector('#menu').focus()}
 drawer.addEventListener('click',e=>{if(e.target.closest('a'))drawer.close()})
 matchMedia('(max-width:720px)').onchange=()=>drawer.close()
 function avatar(name){return h('span',{class:'avatar','aria-hidden':'true'},(name.match(/[A-ZÇĞİÖŞÜ]/g)?.length>1?name.match(/[A-ZÇĞİÖŞÜ]/g).join(''):name).slice(0,2).toUpperCase())}
@@ -200,6 +208,8 @@ function overviewCards(a,usage,links,recent){
 function icon(key){
   const paths={
     apps:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+    chevron:'M6 9l6 6 6-6',
+    check:'M5 12l4 4L19 6',
     accounts:'M16 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M17 4q6 3 0 7 M18 14q4 1 4 7',
     keys:'M14 13a6 6 0 1 0-3-3L3 18v3h4v-3h3z M17 7h.1',
     outbound:'M2 10l20-8-8 20-3-9z M11 13L22 2',
@@ -217,6 +227,39 @@ function icon(key){
   path.setAttribute('d',paths[key]||paths.logs)
   svg.append(path)
   return svg
+}
+function closeAppSwitcher(restoreFocus=false){
+  const trigger=side.querySelector('.switch-trigger[aria-expanded="true"]')
+  if(!trigger)return
+  trigger.setAttribute('aria-expanded','false')
+  side.querySelector('#app-switch-menu').hidden=true
+  if(restoreFocus)trigger.focus()
+}
+function dismissAppSwitcherOutside(e){
+  if(!e.target.closest('.app-switcher'))closeAppSwitcher()
+}
+document.addEventListener('click',dismissAppSwitcherOutside)
+document.addEventListener('focusin',dismissAppSwitcherOutside)
+function appSwitcher(a){
+  const menu=h('div',{id:'app-switch-menu',class:'switch-menu',hidden:true},
+    h('h3',{},t('Apps')),
+    h('div',{class:'switch-options'},appsCache.map(app=>h('a',{
+      href:'#/apps/'+app.id,'aria-current':app.id===a.id?'true':null
+    },avatar(app.id===a.id?a.name:app.name),h('span',{class:'switch-name'},app.id===a.id?a.name:app.name),app.id===a.id&&icon('check')))),
+    h('a',{href:'#/apps',class:'manage-apps'},icon('apps'),t('Manage all apps')))
+  const trigger=h('button',{type:'button',class:'switch-trigger','aria-label':t('Switch app')+' · '+a.name,
+    'aria-expanded':'false','aria-controls':menu.id,onclick:()=>{
+      menu.hidden=!menu.hidden
+      trigger.setAttribute('aria-expanded',String(!menu.hidden))
+      if(!menu.hidden){
+        trigger.focus()
+        menu.querySelector('[aria-current]').scrollIntoView({block:'nearest'})
+      }
+    }},avatar(a.name),h('span',{class:'switch-name'},a.name),icon('chevron'))
+  menu.addEventListener('click',e=>{if(e.target.closest('a'))closeAppSwitcher(true)})
+  return h('div',{class:'app-switcher',onkeydown:e=>{
+    if(e.key==='Escape'&&!menu.hidden){e.preventDefault();e.stopPropagation();closeAppSwitcher(true)}
+  }},trigger,menu)
 }
 function navigation(a,parts,params){
   const nav=document.querySelector('#nav'), crumb=document.querySelector('#crumb')
@@ -240,12 +283,8 @@ function navigation(a,parts,params){
     }
   }
   if(a){
-    const select=appSelect(a.id,e=>location.hash=e.target.value?'#/apps/'+e.target.value:'#/apps')
-    select.setAttribute('aria-label',t('Switch app'))
-    for(const option of select.options)option.textContent=appsCache.find(x=>x.id===option.value)?.name||option.textContent
-    nav.append(h('div',{class:'switch row'},avatar(a.name),h('label',{},select,h('small',{},t('Switch app')))))
-    group('General',[['apps','All apps','#/apps']])
-    group('App',[['','Overview']])
+    nav.append(appSwitcher(a))
+    group('',[['','Overview']])
     const on=f=>a.features[f]!==false
     group('Email',[on('mailboxes')&&['accounts','Accounts'],['domains','Domains'],a.base_domain_access&&a.base_domain&&a.base_domain!==a.mail_domain&&['addresses','Sender addresses']])
     const tabs=AUDIENCE_TABS.filter(x=>on(x[2])).map(([key,label])=>['audience',label,root+'/audience?tab='+key])
@@ -261,7 +300,7 @@ function navigation(a,parts,params){
   }
   group('',[['mcp','MCP','#/mcp']])
   document.querySelector('aside summary').textContent=isAdmin()?t('Administrator'):ME.pass.email||t('Developer')
-  const active=nav.querySelector('[aria-current]')
+  const active=nav.querySelector(':scope > [aria-current]')
   const trail=[[t('Apps'),'#/apps']]
   if(a)trail.push([a.name,root])
   if(a&&!current)trail.push([t('Overview'),root])
