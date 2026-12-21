@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { oauthGrants, outboundMessages } from '../src/db/schema.js'
 import { setupTestApp } from './helpers.js'
@@ -87,7 +88,10 @@ async function grant(
     client_id: s.client_id,
     redirect_uri: CALLBACK,
   })
-  const { access_token } = (await tok.json()) as { access_token: string }
+  const { access_token, refresh_token } = (await tok.json()) as {
+    access_token: string
+    refresh_token: string
+  }
   const client = new Client({ name: 'test', version: '1.0.0' })
   await client.connect(
     new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), {
@@ -95,7 +99,7 @@ async function grant(
       fetch: (url, init) => Promise.resolve(t.app.request(String(url), init as RequestInit)),
     }),
   )
-  return { status: 302, client }
+  return { status: 302, client, refresh_token }
 }
 
 type CallResult = { structuredContent?: Record<string, unknown>; isError?: boolean }
@@ -115,6 +119,25 @@ describe('mailbox grants', () => {
     const html = await (await t.app.request(`/console/oauth?${q}`)).text()
     expect(html).toContain('name="kind" value="mailbox"')
     expect(html).toContain('name="can_send"')
+    expect(html).toContain('value="deny" formnovalidate')
+    const deny = await form('/console/oauth', {
+      ...Object.fromEntries(q),
+      decision: 'deny',
+      kind: 'mailbox',
+    })
+    expect(deny.headers.get('location')).toContain('error=access_denied')
+    const login = await form('/console/login/admin', {
+      token: 'test-admin-token-0123456789abcdefghij',
+    })
+    const admin = await (
+      await t.app.request(`/console/oauth?${q}`, { headers: { cookie: cookieOf(login) } })
+    ).text()
+    expect(admin).toContain('Selecting one app allows sending mail')
+    expect(admin).toContain('class="mailbox-send"')
+    const css = await (await t.app.request('/console/app.css')).text()
+    expect(css).toContain(
+      ':not(:has(option[value^="mailbox:"]:checked)) .mailbox-send{display:none}',
+    )
   })
 
   it('refuses a wrong password', async () => {
@@ -192,6 +215,41 @@ describe('mailbox grants', () => {
       mode: 'draft',
     })
     expect(draft.isError).toBeFalsy()
+  })
+
+  it('keeps mailbox codes and tokens outside legacy app lookups even after rotation', async () => {
+    const s = await setup()
+    const login = await form('/console/login/admin', {
+      token: 'test-admin-token-0123456789abcdefghij',
+    })
+    const r = await grant(s, { app: `mailbox:${s.ali.id}` }, cookieOf(login))
+    const check = async () => {
+      const [row] = await t.db.select().from(oauthGrants).where(eq(oauthGrants.accountId, s.ali.id))
+      // Legacy versions only match bare hex SHA-256 digests.
+      for (const hash of [row?.codeHash, row?.accessHash, row?.refreshHash]) {
+        expect(hash).toMatch(/^mailbox:[a-f0-9]{64}$/)
+      }
+    }
+    await check()
+    // Simulate a grant created before migration 0041, then reuse its refresh token.
+    await t.db.execute(sql`UPDATE oauth_grants SET
+      code_hash = replace(code_hash, 'mailbox:', ''),
+      access_hash = replace(access_hash, 'mailbox:', ''),
+      refresh_hash = replace(refresh_hash, 'mailbox:', '')
+      WHERE account_id = ${s.ali.id}`)
+    const migration = readFileSync(
+      new URL('../drizzle/0041_scope_mailbox_credentials.sql', import.meta.url),
+      'utf8',
+    )
+    await t.db.execute(sql.raw(migration))
+    await check()
+    const rotated = await form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: r.refresh_token ?? '',
+      client_id: s.client_id,
+    })
+    expect(rotated.status).toBe(200)
+    await check()
   })
 
   it('lets the admin pick a mailbox, and the grant ends with the mailbox', async () => {

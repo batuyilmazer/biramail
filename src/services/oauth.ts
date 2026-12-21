@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, desc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   apps,
@@ -20,6 +20,16 @@ export const REFRESH_TTL_MS = 30 * 24 * 3600_000
 /** A Client ID Metadata Document is fetched again after this. */
 const CIMD_TTL_MS = 24 * 3600_000
 const CIMD_MAX_BYTES = 32 * 1024
+
+// Older releases resolve plain hashes as app grants. Namespace all mailbox
+// credentials in storage so even code exchange and refresh fail closed on rollback.
+const mailboxHash = (hash: string) => `mailbox:${hash}`
+const credentialHash = (value: string, mailbox: boolean) =>
+  mailbox ? mailboxHash(sha256Hex(value)) : sha256Hex(value)
+const lookupHashes = (value: string) => {
+  const hash = sha256Hex(value)
+  return [hash, mailboxHash(hash)]
+}
 
 const ACCESS_PATTERN = /^bmo_[A-Za-z0-9]{43}$/
 export const isOAuthAccessToken = (token: string) => ACCESS_PATTERN.test(token)
@@ -233,7 +243,7 @@ export class OAuthService {
       accountId: input.mailbox?.accountId ?? null,
       canSend: input.mailbox?.canSend ?? false,
       sendLimit: input.mailbox?.sendLimit ?? DEFAULT_AI_SEND_LIMIT,
-      codeHash: sha256Hex(code),
+      codeHash: credentialHash(code, !!input.mailbox),
       codeChallenge: input.codeChallenge,
       codeExpiresAt: new Date(Date.now() + CODE_TTL_MS),
     })
@@ -249,7 +259,7 @@ export class OAuthService {
     const [grant] = await this.db
       .select()
       .from(oauthGrants)
-      .where(eq(oauthGrants.codeHash, sha256Hex(input.code)))
+      .where(inArray(oauthGrants.codeHash, lookupHashes(input.code)))
     if (!grant || grant.revokedAt) throw new OAuthError('invalid_grant', 'Unknown code')
     if (grant.accessHash) {
       // A code used twice: end the grant (RFC 6749 section 4.1.2).
@@ -265,14 +275,14 @@ export class OAuthService {
     if (!grant.codeChallenge || !verifyPkce(input.verifier, grant.codeChallenge)) {
       throw new OAuthError('invalid_grant', 'PKCE verification failed')
     }
-    return this.issue(grant.id, { codeExpiresAt: null })
+    return this.issue(grant, { codeExpiresAt: null })
   }
 
   async refresh(input: { refreshToken: string; clientId: string }): Promise<TokenSet> {
     const [grant] = await this.db
       .select()
       .from(oauthGrants)
-      .where(eq(oauthGrants.refreshHash, sha256Hex(input.refreshToken)))
+      .where(inArray(oauthGrants.refreshHash, lookupHashes(input.refreshToken)))
     if (
       !grant ||
       grant.revokedAt ||
@@ -283,11 +293,11 @@ export class OAuthService {
     ) {
       throw new OAuthError('invalid_grant', 'Refresh token is not valid')
     }
-    return this.issue(grant.id, {})
+    return this.issue(grant, {})
   }
 
   private async issue(
-    grantId: string,
+    grant: OAuthGrant,
     extra: Partial<typeof oauthGrants.$inferInsert>,
   ): Promise<TokenSet> {
     const access = `bmo_${randomBase62(43)}`
@@ -297,13 +307,13 @@ export class OAuthService {
       .update(oauthGrants)
       .set({
         ...extra,
-        accessHash: sha256Hex(access),
+        accessHash: credentialHash(access, !!grant.accountId),
         accessExpiresAt: new Date(now + ACCESS_TTL_SECONDS * 1000),
-        refreshHash: sha256Hex(refresh),
+        refreshHash: credentialHash(refresh, !!grant.accountId),
         refreshExpiresAt: new Date(now + REFRESH_TTL_MS),
         lastUsedAt: new Date(now),
       })
-      .where(eq(oauthGrants.id, grantId))
+      .where(eq(oauthGrants.id, grant.id))
     return {
       access_token: access,
       token_type: 'Bearer',
@@ -348,7 +358,7 @@ export class OAuthService {
     const [grant] = await this.db
       .select()
       .from(oauthGrants)
-      .where(eq(oauthGrants.accessHash, sha256Hex(token)))
+      .where(inArray(oauthGrants.accessHash, lookupHashes(token)))
     if (!grant || grant.revokedAt) return null
     if (!grant.accessExpiresAt || grant.accessExpiresAt.getTime() < Date.now()) return null
     if (!(await this.ownerValid(grant))) return null
@@ -391,11 +401,11 @@ export class OAuthService {
 
   /** RFC 7009: revokes the grant behind an access or refresh token; unknown tokens are ignored. */
   async revokeToken(token: string, clientId?: string): Promise<void> {
-    const hash = sha256Hex(token)
+    const hashes = lookupHashes(token)
     const [grant] = await this.db
       .select()
       .from(oauthGrants)
-      .where(or(eq(oauthGrants.accessHash, hash), eq(oauthGrants.refreshHash, hash)))
+      .where(or(inArray(oauthGrants.accessHash, hashes), inArray(oauthGrants.refreshHash, hashes)))
     if (grant && (!clientId || grant.clientId === clientId)) await this.revokeGrant(grant.id)
   }
 

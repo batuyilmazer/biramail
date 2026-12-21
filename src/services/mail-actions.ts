@@ -189,7 +189,7 @@ export class MailActions {
     })
   }
 
-  /** Sends a stored draft as a fresh message, then deletes the draft. */
+  /** Queues a fresh message and consumes the draft atomically. */
   async sendDraft(app: App, account: MailAccount, draft: Message): Promise<OutboundMessage> {
     if (!draft.keywords.includes('$draft')) {
       throw new ApiError(422, 'not_a_draft', 'Only drafts ($draft keyword) can be sent')
@@ -208,7 +208,7 @@ export class MailActions {
         .map((r) => (r.startsWith('<') ? r : `<${r}>`))
         .join(' ')
     }
-    const sent = await this.emails.send(
+    return this.emails.send(
       app,
       this.input(account, {
         to: draft.to.map(fmt),
@@ -224,9 +224,8 @@ export class MailActions {
         })),
         headers,
       }),
+      draft.id,
     )
-    await this.store.delete(account.id, draft.id)
-    return sent
   }
 
   private input(account: MailAccount, e: Compose): SendEmailInput {
