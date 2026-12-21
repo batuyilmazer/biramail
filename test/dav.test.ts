@@ -331,6 +331,13 @@ it('separates settings, messages, DAV and password permissions', async () => {
       expect((await t.request(method, rest + '/' + resource, { token })).status).toBe(403)
   }
   expect((await t.request('GET', rest + '/mailboxes', { token })).status).toBe(200)
+  const saved = await t.request('POST', rest + '/drafts', {
+    token,
+    body: { to: ['ali@example.org'], text: 'draft' },
+  })
+  expect(saved.status).toBe(201)
+  const { draft } = await saved.json()
+  expect((await t.request('POST', `${rest}/drafts/${draft.id}/send`, { token })).status).toBe(403)
   const reset = await key('accounts.password')
   const r = await t.request('PATCH', rest, {
     token: reset,
