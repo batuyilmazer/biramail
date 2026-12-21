@@ -64,6 +64,7 @@ import { type DomainResolver, DomainService } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
 import { MagicLinkService } from './services/magic-links.js'
+import { MailActions } from './services/mail-actions.js'
 import { MessageStore } from './services/messages.js'
 import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
@@ -184,7 +185,12 @@ export function createApp({
   const accountRoutes = v1AccountRoutes(accounts, {
     maxForwardTargets: config.FORWARD_MAX_TARGETS,
   })
-  const messageRoutes = v1MessageRoutes(accounts, store, config.MAX_MESSAGE_BYTES)
+  const messageRoutes = v1MessageRoutes(
+    accounts,
+    store,
+    config.MAX_MESSAGE_BYTES,
+    new MailActions(store, emails),
+  )
   const accountSettingsRoutes = v1AccountSettingsRoutes(accounts, db)
   const domains = new DomainService(db, {
     mailBaseDomain: config.MAIL_BASE_DOMAIN,

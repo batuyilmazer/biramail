@@ -212,6 +212,16 @@ export class MessageStore {
       .limit(opts.limit)
   }
 
+  /** The messages of one thread, oldest first (at most 200). */
+  async listThread(accountId: string, threadId: string): Promise<Message[]> {
+    return this.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.accountId, accountId), eq(messages.threadId, threadId)))
+      .orderBy(asc(messages.receivedAt), asc(messages.id))
+      .limit(200)
+  }
+
   async get(accountId: string, id: string): Promise<Message> {
     const [row] = await this.db
       .select()
