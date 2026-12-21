@@ -274,6 +274,13 @@
       "when": 1797707265289,
       "tag": "0038_message_search",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797869767378,
+      "tag": "0039_mailbox_grants",
+      "breakpoints": true
     }
   ]
 }

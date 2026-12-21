@@ -10,15 +10,17 @@ import { INTERNAL_APP } from '../middleware/auth.js'
 import type { AppService } from '../services/apps.js'
 import { isPassToken, type PassTokenService } from '../services/pass-tokens.js'
 import { developerGuide, GUIDE_URI, setupPrompt } from './guide.js'
-import { type ApiCall, type McpScope, registerTools } from './tools.js'
+import { type ApiCall, type MailboxGrant, type McpScope, registerTools } from './tools.js'
 
 /** The connected identity, resolved from the bearer token before the MCP handler runs. */
 export interface McpIdentity {
   scope: McpScope
-  /** Guest: the pass id. App: the app id. */
+  /** Guest: the pass id. App and mailbox: the app id. */
   subject?: string
   /** App scope: the API key itself (forwarded to /v1). Unset for OAuth tokens. */
   apiKey?: string
+  /** Mailbox scope: the one mailbox, and the grant's send permission (decision A3). */
+  mailbox?: MailboxGrant
 }
 
 /** Extra resolver for OAuth access tokens (step 6); returns null when not one of ours. */
@@ -67,10 +69,12 @@ export function mcpRoutes(deps: {
 
   const callerFor = (id: McpIdentity): ApiCall => {
     const base = id.scope === 'admin' ? '/admin' : id.scope === 'guest' ? '/console/api' : '/v1'
+    // App and mailbox scopes call /v1 as the app; OAuth grants carry no API key.
     const headers: Record<string, string> = {}
     if (id.scope === 'admin') headers.authorization = `Bearer ${deps.adminToken}`
     if (id.scope === 'app' && id.apiKey) headers.authorization = `Bearer ${id.apiKey}`
-    const env = id.scope === 'app' && !id.apiKey ? { [INTERNAL_APP]: id.subject } : undefined
+    const asApp = (id.scope === 'app' && !id.apiKey) || id.scope === 'mailbox'
+    const env = asApp ? { [INTERNAL_APP]: id.subject } : undefined
     if (id.scope === 'guest') {
       headers.cookie = `${GUEST_COOKIE}=${deps.guestSessions.issue(id.subject as string)}`
       headers['x-biramail-ui'] = '1'
@@ -104,13 +108,19 @@ export function mcpRoutes(deps: {
         {
           instructions:
             `${brandName()} is the mail service of ${baseDomain() ?? 'this server'}. ` +
-            (id.scope === 'app'
-              ? 'You act as one app (its API key): send mail, manage its mailboxes, domains and webhooks.'
-              : 'You manage apps (setup_app sets up a whole app in one call). ') +
+            (id.scope === 'mailbox'
+              ? `You work in one person's mailbox: read, search, sort and answer their mail. ${
+                  id.mailbox?.canSend
+                    ? 'You may send, within a daily limit; send only what the person asked for.'
+                    : 'You cannot send: replies and new mail are saved as drafts for the person to send.'
+                } `
+              : id.scope === 'app'
+                ? 'You act as one app (its API key): send mail, manage its mailboxes, domains and webhooks.'
+                : 'You manage apps (setup_app sets up a whole app in one call). ') +
             `Read ${GUIDE_URI} for the API.`,
         },
       )
-      registerTools(server, id.scope, callerFor(id))
+      registerTools(server, id.scope, callerFor(id), id.mailbox)
       server.registerResource(
         'guide',
         GUIDE_URI,

@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { sql } from 'drizzle-orm'
+import { asc, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { AdminSessions, GuestSessions } from './admin/session.js'
@@ -7,7 +7,9 @@ import type { Alerter } from './alerts/alerter.js'
 import { AudienceTokens } from './audiences/tokens.js'
 import type { Config } from './config.js'
 import type { Db, Listen } from './db/client.js'
+import { mailAccounts } from './db/schema.js'
 import { t, tf } from './i18n/index.js'
+import { AccountAuthenticator } from './jmap/auth.js'
 import { setBaseDomain } from './lib/base-domain.js'
 import { brandName } from './lib/brand.js'
 import { ApiError } from './lib/errors.js'
@@ -285,6 +287,20 @@ export function createApp({
       passes,
       apps,
       logger,
+      mailboxAuth: new AccountAuthenticator(db),
+      mailboxesOf: async (appIds) =>
+        appIds.length
+          ? db
+              .select({
+                id: mailAccounts.id,
+                appId: mailAccounts.appId,
+                address: mailAccounts.address,
+              })
+              .from(mailAccounts)
+              .where(inArray(mailAccounts.appId, appIds))
+              .orderBy(asc(mailAccounts.address))
+              .limit(500)
+          : [],
     }),
   )
   app.route(
@@ -301,6 +317,19 @@ export function createApp({
       extraTokens: async (token) => {
         const sub = await oauth.verifyAccess(token)
         if (!sub) return null
+        if (sub.accountId && sub.appId) {
+          const grantId = sub.grant.id
+          return {
+            scope: 'mailbox',
+            subject: sub.appId,
+            mailbox: {
+              accountId: sub.accountId,
+              canSend: sub.grant.canSend,
+              takeSend: () => oauth.takeSend(grantId),
+              returnSend: () => oauth.returnSend(grantId),
+            },
+          }
+        }
         if (sub.appId) return { scope: 'app', subject: sub.appId }
         return sub.role === 'admin'
           ? { scope: 'admin' }
