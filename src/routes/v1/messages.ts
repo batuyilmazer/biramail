@@ -6,6 +6,12 @@ import { ApiError } from '../../lib/errors.js'
 import { requireFeature } from '../../lib/features.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import type { AccountService } from '../../services/accounts.js'
+import {
+  draftSchema,
+  forwardSchema,
+  type MailActions,
+  replySchema,
+} from '../../services/mail-actions.js'
 import { decodeCursor, encodeCursor, type MessageStore } from '../../services/messages.js'
 import { QuotaExceededError } from '../../services/quota.js'
 import type { AppEnv } from '../../types.js'
@@ -23,6 +29,7 @@ const ListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(200).optional(),
 })
+const AttachmentIndex = z.coerce.number().int().min(0).max(999)
 const ImportQuery = z.object({
   mailbox: z.string().max(64).default('inbox'),
   keywords: z
@@ -78,8 +85,20 @@ export function v1MessageRoutes(
   accounts: AccountService,
   store: MessageStore,
   maxMessageBytes: number,
+  actions: MailActions,
 ) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
+  const index = (raw: string | undefined) => parseWith(AttachmentIndex, raw)
+  // Attachments arrive base64 encoded: allow for the 4/3 overhead plus the JSON around them.
+  const maxJson = Math.ceil((maxMessageBytes * 4) / 3) + 64 * 1024
+  const jsonLimit = bodyLimit({
+    maxSize: maxJson,
+    onError: () => {
+      throw new ApiError(413, 'payload_too_large', `Request bodies are limited to ${maxJson} bytes`)
+    },
+  })
+  const result = (r: Awaited<ReturnType<MailActions['reply']>>) =>
+    r.sent ? { sent: { id: r.sent.id } } : { draft: serializeMessage(r.draft as Message, []) }
 
   return new Hono<AppEnv>()
     .use(requireFeature('mailboxes'))
@@ -185,6 +204,51 @@ export function v1MessageRoutes(
       })
       const boxes = await store.mailboxIdsOf([message.id])
       return c.json({ message: serializeMessage(message, boxes.get(message.id) ?? []) })
+    })
+    .get('/:accountId/threads/:threadId', async (c) => {
+      const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
+      const list = await actions.thread(account, id(c.req.param('threadId')))
+      const boxes = await store.mailboxIdsOf(list.map((e) => e.message.id))
+      return c.json({
+        thread_id: c.req.param('threadId'),
+        messages: list.map((e) => ({
+          ...serializeMessage(e.message, boxes.get(e.message.id) ?? []),
+          text: e.text,
+        })),
+      })
+    })
+    .get('/:accountId/messages/:messageId/attachments/:index', async (c) => {
+      const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
+      const message = await store.get(account.id, id(c.req.param('messageId')))
+      const a = await actions.attachment(message, index(c.req.param('index')))
+      const name = encodeURIComponent(a.filename)
+      return c.body(new Uint8Array(a.content), 200, {
+        'content-type': a.contentType,
+        'content-disposition': `attachment; filename*=UTF-8''${name}`,
+      })
+    })
+    .post('/:accountId/messages/:messageId/reply', jsonLimit, async (c) => {
+      const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
+      const message = await store.get(account.id, id(c.req.param('messageId')))
+      const body = await parseBody(c, replySchema)
+      return c.json(result(await actions.reply(c.get('app'), account, message, body)), 201)
+    })
+    .post('/:accountId/messages/:messageId/forward', jsonLimit, async (c) => {
+      const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
+      const message = await store.get(account.id, id(c.req.param('messageId')))
+      const body = await parseBody(c, forwardSchema)
+      return c.json(result(await actions.forward(c.get('app'), account, message, body)), 201)
+    })
+    .post('/:accountId/drafts', jsonLimit, async (c) => {
+      const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
+      const body = await parseBody(c, draftSchema)
+      return c.json(result(await actions.createDraft(c.get('app'), account, body)), 201)
+    })
+    .post('/:accountId/drafts/:messageId/send', async (c) => {
+      const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
+      const draft = await store.get(account.id, id(c.req.param('messageId')))
+      const sent = await actions.sendDraft(c.get('app'), account, draft)
+      return c.json({ sent: { id: sent.id } }, 201)
     })
     .delete('/:accountId/messages/:messageId', async (c) => {
       const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
