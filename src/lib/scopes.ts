@@ -39,6 +39,8 @@ export function required(path: string, method: string) {
         break
       case 'messages':
       case 'mailboxes':
+      case 'threads':
+      case 'drafts':
         resource = 'messages'
         break
       case 'rules':
