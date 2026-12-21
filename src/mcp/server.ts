@@ -109,7 +109,7 @@ export function mcpRoutes(deps: {
           instructions:
             `${brandName()} is the mail service of ${baseDomain() ?? 'this server'}. ` +
             (id.scope === 'mailbox'
-              ? `You work in one person's mailbox: read, search, sort and answer their mail. ${
+              ? `You work in one person's mailbox: read, search, sort and answer their mail. For a briefing, list mail since the last one (since) or unread mail, summarise it, and label what needs action. ${
                   id.mailbox?.canSend
                     ? 'You may send, within a daily limit; send only what the person asked for.'
                     : 'You cannot send: replies and new mail are saved as drafts for the person to send.'

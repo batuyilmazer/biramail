@@ -338,6 +338,8 @@ const attachmentInput = z.object({
   content_type: z.string().max(255).optional(),
 })
 const addresses = z.array(z.string().max(320)).max(50)
+/** A triage label, stored as an IMAP/JMAP keyword (clients show it as a tag). */
+const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, 'letters, digits, - and _')
 
 /**
  * Mail-client tools on mailboxes: search and read, threads, attachments, flags and folders,
@@ -417,11 +419,21 @@ export function mailTools(opts: { accountId?: string; grant?: MailboxGrant } = {
       input: base.extend({
         mailbox: mailbox.optional(),
         q: z.string().min(1).max(200).optional().describe('Search words'),
+        since: z
+          .string()
+          .max(40)
+          .optional()
+          .describe(
+            'Only mail received after this ISO time, e.g. for a briefing since the last one',
+          ),
+        unread: z.boolean().optional().describe('true: only unread, false: only read'),
+        label: label.optional().describe('Only messages with this label'),
         limit: z.number().int().min(1).max(100).default(20),
         cursor: z.string().max(200).optional(),
       }),
       readOnly: true,
-      run: (a, call) => call('GET', `${acct(a)}/messages${qs(strip(a))}`),
+      run: ({ label: keyword, ...a }, call) =>
+        call('GET', `${acct(a)}/messages${qs({ ...strip(a), keyword })}`),
     }),
     get_message: define({
       description: 'One message with its text and html body and attachment list.',
@@ -469,12 +481,16 @@ export function mailTools(opts: { accountId?: string; grant?: MailboxGrant } = {
       },
     }),
     update_message: define({
-      description: 'Mark read or unread, star or unstar, or move a message to another mailbox.',
+      description:
+        'Mark read or unread, star or unstar, add or remove triage labels, or move a message ' +
+        'to another mailbox.',
       input: base.extend({
         message_id: uuid,
         seen: z.boolean().optional(),
         flagged: z.boolean().optional(),
         move_to: mailbox.optional(),
+        add_labels: z.array(label).max(20).optional().describe('Triage labels, e.g. needs-reply'),
+        remove_labels: z.array(label).max(20).optional(),
       }),
       run: async (a, call) => {
         const path = `${acct(a)}/messages/${a.message_id}`
@@ -489,6 +505,8 @@ export function mailTools(opts: { accountId?: string; grant?: MailboxGrant } = {
           if (on === true) kw.add(flag)
           if (on === false) kw.delete(flag)
         }
+        for (const l of a.add_labels ?? []) kw.add(l.toLowerCase())
+        for (const l of a.remove_labels ?? []) kw.delete(l.toLowerCase())
         const patch: { keywords: string[]; mailbox_ids?: string[] } = { keywords: [...kw] }
         if (a.move_to) {
           const boxes = await call('GET', `${acct(a)}/mailboxes`)

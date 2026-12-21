@@ -38,6 +38,11 @@ sends from their mail client. On: the AI also gets `send_draft` and `send_messag
 counts against the grant's daily limit (50 per UTC day, error `ai_send_limit`), on top of the
 normal outbound limits. Grants are listed on the console's MCP page (admin: all of them).
 
+Briefings are made by the AI client, not by the server: for example a Claude scheduled task every
+morning calls `list_messages` with `since` (the last briefing) or `unread: true`, summarises the
+mail and tags what needs action with `update_message` `add_labels` (labels are IMAP/JMAP keywords,
+so mail clients show them too). `list_messages` `label` lists a triage queue.
+
 Destructive tools (delete, cancel, `send_broadcast`) carry `destructiveHint`. The resource `biramail://guide` is
 a short developer guide, and the prompt `add_email_to_project` walks an assistant through adding
 email to a codebase.
