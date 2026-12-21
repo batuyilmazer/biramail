@@ -6,6 +6,7 @@ import { baseDomain } from '../lib/base-domain.js'
 import { conflict, notFound } from '../lib/errors.js'
 import { type AppFeatures, appFeatures } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
+import { legacy, scopes } from '../lib/scopes.js'
 
 const PG_UNIQUE_VIOLATION = '23505'
 
@@ -190,12 +191,16 @@ export class AppService {
   }
 
   /** Creates a key and returns the plain key once; only its hash is stored. */
-  async createKey(appId: string, name: string): Promise<{ key: string; record: ApiKey }> {
+  async createKey(
+    appId: string,
+    name: string,
+    permissions: string[] = scopes,
+  ): Promise<{ key: string; record: ApiKey }> {
     await this.get(appId)
     const generated = generateApiKey()
     const [record] = await this.db
       .insert(apiKeys)
-      .values({ appId, name, prefix: generated.prefix, keyHash: generated.hash })
+      .values({ appId, name, permissions, prefix: generated.prefix, keyHash: generated.hash })
       .returning()
     if (!record) throw new Error('insert returned no row')
     return { key: generated.key, record }
@@ -275,6 +280,7 @@ export function serializeKey(key: ApiKey) {
     id: key.id,
     name: key.name,
     prefix: key.prefix,
+    permissions: key.permissions ?? legacy,
     last_used_at: key.lastUsedAt?.toISOString() ?? null,
     revoked_at: key.revokedAt?.toISOString() ?? null,
     created_at: key.createdAt.toISOString(),

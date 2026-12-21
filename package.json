@@ -23,10 +23,13 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
+    "@js-temporal/polyfill": "^0.5.1",
     "@modelcontextprotocol/server": "^2.5.0",
+    "@xmldom/xmldom": "^0.9.12",
     "drizzle-orm": "^0.45.4",
     "fast-xml-parser": "^5.12.1",
     "hono": "^5.0.3",
+    "ical.js": "^2.2.1",
     "libmime": "^5.6.5",
     "mailauth": "^8.2.1",
     "mailparser": "^3.15.5",

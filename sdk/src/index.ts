@@ -152,7 +152,24 @@ export interface Email {
   }[]
 }
 
+export interface DavCollection {
+  id: string
+  owner: string
+  kind: 'calendars' | 'contacts'
+  slug: string
+  name: string
+  revision: number
+}
+export interface DavItem {
+  path: string
+  uid: string
+  etag: string
+  content: string
+  revision: number
+}
 export interface Account {
+  calendars: boolean
+  contacts: boolean
   id: string
   address: string
   local_part: string
@@ -515,10 +532,12 @@ export class Biramail {
     method: string,
     path: string,
     body?: unknown,
-    opts: RequestOptions = {},
+    opts: RequestOptions & { ifMatch?: string; ifNoneMatch?: string } = {},
   ): Promise<Result<T>> {
     const headers: Record<string, string> = { authorization: `Bearer ${this.apiKey}` }
     if (body !== undefined) headers['content-type'] = 'application/json'
+    if (opts.ifMatch) headers['if-match'] = opts.ifMatch
+    if (opts.ifNoneMatch) headers['if-none-match'] = opts.ifNoneMatch
     if (opts.idempotencyKey) headers['idempotency-key'] = opts.idempotencyKey
     let res: Response
     try {
@@ -581,6 +600,38 @@ export class Biramail {
       ),
   }
 
+  calendars = (accountId: string) => this.dav(accountId, 'calendars')
+  addressBooks = (accountId: string) => this.dav(accountId, 'contacts')
+  private dav(accountId: string, kind: DavCollection['kind']) {
+    const part = (s: string) => {
+      if (!s || s === '.' || s === '..') throw new Error('Invalid DAV path')
+      return encodeURIComponent(s)
+    }
+    const url = '/v1/accounts/' + part(accountId) + '/' + kind
+    const book = (slug: string) => url + '/' + part(slug)
+    const item = (slug: string, path: string) => book(slug) + '/' + part(path)
+    return {
+      list: () => this.request<{ collections: DavCollection[] }>('GET', url),
+      create: (name: string) => this.request<DavCollection>('POST', url, { name }),
+      rename: (slug: string, name: string) =>
+        this.request<DavCollection>('PATCH', book(slug), { name }),
+      remove: (slug: string) => this.request<null>('DELETE', book(slug)),
+      items: (slug: string) =>
+        this.request<{
+          collection: DavCollection
+          items: Pick<DavItem, 'uid' | 'etag' | 'path'>[]
+        }>('GET', book(slug)),
+      get: (slug: string, path: string) => this.request<DavItem>('GET', item(slug, path)),
+      put: (
+        slug: string,
+        path: string,
+        content: string,
+        opts?: { ifMatch?: string; ifNoneMatch?: string },
+      ) => this.request<DavItem>('PUT', item(slug, path), { content }, opts),
+      delete: (slug: string, path: string, ifMatch?: string) =>
+        this.request<null>('DELETE', item(slug, path), undefined, { ifMatch }),
+    }
+  }
   readonly accounts = {
     create: (a: { localPart: string; domain?: string; displayName?: string; password?: string }) =>
       this.request<{ account: Account; password?: string }>('POST', '/v1/accounts', {
@@ -604,6 +655,8 @@ export class Biramail {
     update: (
       id: string,
       patch: {
+        calendars?: boolean
+        contacts?: boolean
         displayName?: string | null
         password?: string
         /** null turns forwarding off. */
@@ -612,16 +665,25 @@ export class Biramail {
         sendDelaySeconds?: number
       },
     ) =>
-      this.request<{ account: Account }>('PATCH', `/v1/accounts/${encodeURIComponent(id)}`, {
-        display_name: patch.displayName,
-        password: patch.password,
-        forwarding:
-          patch.forwarding === undefined
-            ? undefined
-            : patch.forwarding && { to: patch.forwarding.to, keep_copy: patch.forwarding.keepCopy },
-        plus_addressing: patch.plusAddressing,
-        send_delay_seconds: patch.sendDelaySeconds,
-      }),
+      this.request<{ account: Partial<Account> & Pick<Account, 'id'> }>(
+        'PATCH',
+        `/v1/accounts/${encodeURIComponent(id)}`,
+        {
+          calendars: patch.calendars,
+          contacts: patch.contacts,
+          display_name: patch.displayName,
+          password: patch.password,
+          forwarding:
+            patch.forwarding === undefined
+              ? undefined
+              : patch.forwarding && {
+                  to: patch.forwarding.to,
+                  keep_copy: patch.forwarding.keepCopy,
+                },
+          plus_addressing: patch.plusAddressing,
+          send_delay_seconds: patch.sendDelaySeconds,
+        },
+      ),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
   }
 

@@ -14,8 +14,10 @@ beforeAll(async () => {
 beforeEach(() => t.reset())
 afterAll(() => t.close())
 
-// Default features: everything but the opt-in catch_all.
-const allOn = Object.fromEntries(APP_FEATURES.map((f) => [f, f !== 'catch_all']))
+// Default features: everything but the opt-in catch_all, calendars and contacts.
+const allOn = Object.fromEntries(
+  APP_FEATURES.map((f) => [f, !['catch_all', 'calendars', 'contacts'].includes(f)]),
+)
 const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
 
 const form = (path: string, fields: Record<string, string>) =>

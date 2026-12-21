@@ -143,6 +143,8 @@ export class AccountService {
     id: string,
     patch: {
       displayName?: string | null
+      calendars?: boolean
+      contacts?: boolean
       password?: string
       /** null turns forwarding off. */
       forwarding?: { to: string[]; keepCopy: boolean } | null
@@ -155,6 +157,8 @@ export class AccountService {
       throw new ApiError(422, 'validation_error', 'Agent mailboxes have no password')
     }
     if (patch.displayName !== undefined) set.displayName = patch.displayName
+    if (patch.calendars !== undefined) set.calendars = patch.calendars
+    if (patch.contacts !== undefined) set.contacts = patch.contacts
     if (patch.password !== undefined) set.passwordHash = await hashPassword(patch.password)
     if (patch.plusAddressing !== undefined) set.plusAddressing = patch.plusAddressing
     if (patch.sendDelaySeconds !== undefined) set.sendDelaySeconds = patch.sendDelaySeconds
@@ -264,6 +268,8 @@ export function serializeAccount(a: MailAccount, app?: Pick<App, 'defaultQuotaBy
     id: a.id,
     address: a.address,
     local_part: a.localPart,
+    calendars: a.calendars,
+    contacts: a.contacts,
     display_name: a.displayName,
     kind: a.kind,
     forwarding: { to: a.forwardTo, keep_copy: a.forwardKeepCopy },
