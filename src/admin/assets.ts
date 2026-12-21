@@ -79,6 +79,11 @@ th{font-weight:600;color:var(--muted);font-size:.8rem;text-transform:uppercase;l
 tr.click{cursor:pointer}tr.click:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
 td.mono,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.82rem}
 td.wrap{max-width:420px;word-break:break-word}
+.outbound-table td:is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(7)){overflow-wrap:anywhere;word-break:normal}
+.outbound-table :is(th,td):nth-child(2){min-width:5rem;max-width:10rem}
+.outbound-table :is(th,td):nth-child(3),.outbound-table :is(th,td):nth-child(4){min-width:9rem;max-width:15rem}
+.outbound-table :is(th,td):nth-child(5){min-width:10rem}
+.outbound-table :is(th,td):nth-child(7){min-width:15rem}
 .filters{display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-bottom:.8rem}
 label{display:flex;flex-direction:column;gap:.2rem;font-size:.8rem;color:var(--muted)}
 input,select,button{font:inherit;padding:.35rem .55rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
@@ -509,7 +514,7 @@ async function pageOutbound(params, scoped) {
     h('form', { class: 'filters', onsubmit: (e) => { e.preventDefault(); f.q = q.value.trim(); go() } },
       !scoped && h('label', {}, t('App'), appSelect(f.app_id, (e) => { f.app_id = e.target.value; go() })),
       h('label', {}, t('Status'), status), h('label', {}, t('Search'), q), h('button', {}, t('Filter'))),
-    h('table', {}, h('thead', {}, h('tr', {}, [t('Time'), t('App'), t('From'), t('To'), t('Subject'), t('Status'), t('Last response'), ''].map((x) => h('th', {}, x)))), body),
+    h('table', { class: 'outbound-table' }, h('thead', {}, h('tr', {}, [t('Time'), t('App'), t('From'), t('To'), t('Subject'), t('Status'), t('Last response'), ''].map((x) => h('th', {}, x)))), body),
     more,
   )
   await load()
@@ -1425,7 +1430,6 @@ let revision=0
 async function route() {
   if(dirtySettings&&dirtySettings!==location.hash&&!confirm(t('Discard unsaved changes?'))){
     history.replaceState(null,'',dirtySettings)
-    side.querySelector('select').value=dirtySettings.split('/')[2]
     return
   }
   dirtySettings=''
