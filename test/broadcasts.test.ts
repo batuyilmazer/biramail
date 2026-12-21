@@ -64,8 +64,18 @@ describe('broadcasts', () => {
     const b = (await created.json()).broadcast
     expect(b).toMatchObject({ status: 'draft', markdown: expect.any(String), topic_id: topic.id })
 
+    // Only Ayşe and Can: Bob left the topic and "gone" unsubscribed.
+    const audience = await req('GET', `/v1/broadcasts/${b.id}/audience`)
+    expect(await audience.json()).toEqual({ count: 2, daily_share: 100 })
+    const other = await t.appWithKey('other')
+    const foreign = await api(other.key)('GET', `/v1/broadcasts/${b.id}/audience`)
+    expect(foreign.status).toBe(404)
+
     const bad = await req('POST', '/v1/broadcasts', { name: 'x', from: FROM, markdown: 'x' })
     expect(bad.status).toBe(422)
+    // Without a stored template there is no other subject to fall back to.
+    const noSubject = await req('PATCH', `/v1/broadcasts/${b.id}`, { subject: null })
+    expect(noSubject.status).toBe(422)
     const foreignFrom = await req('POST', '/v1/broadcasts', {
       name: 'x',
       from: 'a@other.example',
