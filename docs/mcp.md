@@ -43,6 +43,14 @@ morning calls `list_messages` with `since` (the last briefing) or `unread: true`
 mail and tags what needs action with `update_message` `add_labels` (labels are IMAP/JMAP keywords,
 so mail clients show them too). `list_messages` `label` lists a triage queue.
 
+### Agent mailboxes
+
+An app can open mailboxes for its own AI agents: `create_account` (or `POST /v1/accounts`) with
+`kind: "agent"`, for example `support@shop.example.com`. Agent mailboxes have no password and no
+IMAP, JMAP or SMTP login; the agent works in them with the mail tools (app key or one-app grant),
+and a webhook on `email.received` tells it when mail arrives. The app's account and sending limits
+apply.
+
 Destructive tools (delete, cancel, `send_broadcast`) carry `destructiveHint`. The resource `biramail://guide` is
 a short developer guide, and the prompt `add_email_to_project` walks an assistant through adding
 email to a codebase.

@@ -481,6 +481,11 @@ paths:
                   }
                 display_name: { type: [string, "null"], maxLength: 200 }
                 password: { type: string, minLength: 12 }
+                kind:
+                  type: string
+                  enum: [person, agent]
+                  default: person
+                  description: "`agent`: a mailbox an AI works in through the API or MCP; no password and no IMAP/JMAP/SMTP login."
       responses:
         "201":
           description: Created.
@@ -3096,6 +3101,7 @@ components:
         address: { type: string, example: ali@shop.example.com }
         local_part: { type: string }
         display_name: { type: [string, "null"] }
+        kind: { type: string, enum: [person, agent] }
         forwarding:
           type: object
           properties:

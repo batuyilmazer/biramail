@@ -68,7 +68,7 @@ export class AccountAuthenticator {
         })
       }
     }
-    if (!row || !valid) {
+    if (!row || !valid || row.account.kind === 'agent') {
       recent.push(t)
       this.failures.set(address, recent)
       if (this.failures.size > CACHE_MAX) this.failures.clear()
