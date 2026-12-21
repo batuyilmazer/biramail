@@ -161,6 +161,7 @@ export function createApp({
     { tokens: trackingTokens, baseUrl: publicApiUrl },
   )
   const invites = new InviteService(db, accounts, { emails, queue })
+  const inviteRoutes = v1InviteRoutes(invites)
   const warmup = warmupDep ?? new WarmupService(db)
   const app = new Hono<AppEnv>()
 
@@ -363,6 +364,7 @@ export function createApp({
         ['/segments', segmentRoutes],
         ['/forms', formRoutes],
         ['/broadcasts', broadcastRoutes],
+        ['/invites', inviteRoutes],
       ],
     }),
   )
@@ -402,6 +404,7 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/segments', segmentRoutes)
   app.route('/admin/apps/:appId/v1/forms', formRoutes)
   app.route('/admin/apps/:appId/v1/broadcasts', broadcastRoutes)
+  app.route('/admin/apps/:appId/v1/invites', inviteRoutes)
 
   app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
   app.route('/admin/passes', adminPassRoutes(passes))
@@ -465,7 +468,7 @@ export function createApp({
   app.route('/v1/accounts', messageRoutes)
   app.route('/v1/accounts', accountSettingsRoutes)
   app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES, templates))
-  app.route('/v1/invites', v1InviteRoutes(invites))
+  app.route('/v1/invites', inviteRoutes)
   app.route('/v1/templates', templateRoutes)
   app.route('/v1/contacts', contactRoutes)
   app.route('/v1/topics', topicRoutes)
