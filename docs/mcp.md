@@ -11,8 +11,15 @@ service's own HTTP API with the caller's credentials.
 | --- | --- | --- |
 | `ADMIN_TOKEN` | operator | `setup_app`, `list_apps`, `update_app`, keys, domains, addresses, webhooks, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass` |
 | `bmg_...` guest key (made on the console's MCP page) | guest | the operator's app tools, limited to the guest's own apps and pass limits, `my_pass` |
-| `bm_...` app API key | one app | `send_email`, `get_email`, `list_templates`, `save_template`, accounts, messages, domains, webhooks, magic links, invite codes, addresses, contacts, topics, segments, broadcasts (`create_broadcast`, `preview_broadcast`, `send_test_broadcast`, `send_broadcast`) |
+| `bm_...` app API key | one app | `send_email`, `get_email`, `list_templates`, `save_template`, accounts, mail (see below), domains, webhooks, magic links, invite codes, addresses, contacts, topics, segments, broadcasts (`create_broadcast`, `preview_broadcast`, `send_test_broadcast`, `send_broadcast`) |
 | `bmo_...` OAuth access token | what the user granted | same as the identity behind it |
+
+Mail tools work on one mailbox (account) of the app: `list_mailboxes`, `list_messages` (filter by
+mailbox, full-text search with `q`, cursor paging), `get_message`, `get_thread`, `get_attachment`
+(text files as text, others as base64, up to 5 MB), `update_message` (read, star, move),
+`delete_message`, `reply_message` and `forward_message` (`mode: draft` only saves to Drafts),
+`create_draft` and `send_draft`. The operator and guest connections have no mail tools: reading
+mail needs an app key or a one-app grant.
 
 Destructive tools (delete, cancel, `send_broadcast`) carry `destructiveHint`. The resource `biramail://guide` is
 a short developer guide, and the prompt `add_email_to_project` walks an assistant through adding
