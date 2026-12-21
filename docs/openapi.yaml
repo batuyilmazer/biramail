@@ -1711,6 +1711,25 @@ paths:
         "204": { description: Deleted. }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "`broadcast_started`: cancel it first." }
+  /v1/broadcasts/{id}/audience:
+    get:
+      operationId: getBroadcastAudience
+      tags: [Broadcasts]
+      summary: How many people would get it if it started now
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: "Subscribed contacts in the segment and topic, and the broadcast share of the daily limit."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count, daily_share]
+                properties:
+                  count: { type: integer }
+                  daily_share: { type: integer }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/broadcasts/{id}/preview:
     post:
       operationId: previewBroadcast
@@ -2894,7 +2913,12 @@ components:
           oneOf:
             - { type: string }
             - { type: array, maxItems: 5, items: { type: string } }
-        subject: { type: string, maxLength: 500 }
+        subject:
+          {
+            type: [string, "null"],
+            maxLength: 500,
+            description: "null: the stored template's subject.",
+          }
         preview_text:
           {
             type: [string, "null"],
