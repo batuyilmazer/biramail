@@ -719,6 +719,24 @@ paths:
             description: "Search subject, addresses and body text (full text; every word must match as a word prefix).",
             schema: { type: string, maxLength: 200 },
           }
+        - {
+            name: since,
+            in: query,
+            description: "Only messages received after this time (ISO 8601 with offset).",
+            schema: { type: string, format: date-time },
+          }
+        - {
+            name: unread,
+            in: query,
+            description: "`true`: only messages without `$seen`; `false`: only read ones.",
+            schema: { type: string, enum: ["true", "false"] },
+          }
+        - {
+            name: keyword,
+            in: query,
+            description: "Only messages with this keyword (label).",
+            schema: { type: string },
+          }
       responses:
         "200":
           description: A page of messages.

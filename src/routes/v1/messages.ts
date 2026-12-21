@@ -28,6 +28,12 @@ const ListQuery = z.object({
   q: z.string().trim().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(200).optional(),
+  /** Only messages received after this time (briefings: "what is new since..."). */
+  since: z.iso.datetime({ offset: true }).optional(),
+  /** `true`: only unread (no `$seen`); `false`: only read. */
+  unread: z.enum(['true', 'false']).optional(),
+  /** Only messages with this keyword (labels set with PATCH keywords). */
+  keyword: keywordSchema.optional(),
 })
 const AttachmentIndex = z.coerce.number().int().min(0).max(999)
 const ImportQuery = z.object({
@@ -116,6 +122,9 @@ export function v1MessageRoutes(
       const rows = await store.list(account.id, {
         mailboxId,
         q: q.q,
+        since: q.since ? new Date(q.since) : undefined,
+        unread: q.unread === undefined ? undefined : q.unread === 'true',
+        keyword: q.keyword,
         limit: q.limit + 1,
         cursor: q.cursor ? decodeCursor(q.cursor) : undefined,
       })

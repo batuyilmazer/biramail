@@ -143,4 +143,40 @@ describe('MCP mail tools', () => {
     expect(sent.isError).toBeFalsy()
     expect(sent.structuredContent?.sent).toMatchObject({ id: expect.any(String) })
   })
+
+  it('filters by time, unread and label for briefings', async () => {
+    const s = await setup()
+    const a = await s.put(eml('d@x', 'Old'))
+    const cut = new Date(Date.now() + 1).toISOString()
+    await new Promise((r) => setTimeout(r, 20))
+    const b = await s.put(eml('e@x', 'New'))
+    const since = await call(s.client, 'list_messages', { account_id: s.account.id, since: cut })
+    expect((since.structuredContent?.messages as { id: string }[]).map((m) => m.id)).toEqual([b.id])
+
+    await call(s.client, 'update_message', {
+      account_id: s.account.id,
+      message_id: a.id,
+      seen: true,
+      add_labels: ['Needs-Reply'],
+    })
+    const unread = await call(s.client, 'list_messages', { account_id: s.account.id, unread: true })
+    expect((unread.structuredContent?.messages as { id: string }[]).map((m) => m.id)).toEqual([
+      b.id,
+    ])
+    const labelled = await call(s.client, 'list_messages', {
+      account_id: s.account.id,
+      label: 'needs-reply',
+    })
+    expect((labelled.structuredContent?.messages as { id: string }[]).map((m) => m.id)).toEqual([
+      a.id,
+    ])
+
+    const removed = await call(s.client, 'update_message', {
+      account_id: s.account.id,
+      message_id: a.id,
+      remove_labels: ['needs-reply'],
+    })
+    const kw = (removed.structuredContent?.message as { keywords: string[] }).keywords
+    expect(kw).toEqual(['$seen'])
+  })
 })
