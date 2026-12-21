@@ -11,7 +11,7 @@ export type Kind = 'calendars' | 'contacts'
 export type Book = typeof books.$inferSelect
 export type Item = typeof items.$inferSelect
 export const invalid = () => new ApiError(400, 'invalid_data', 'Invalid DAV data')
-export function parseContent(kind: Kind, raw: string) {
+export function parseContent(kind: Kind, raw: string, validateRecurrence = false) {
   try {
     const root = new ICAL.Component(ICAL.parse(raw))
     const cal = kind === 'calendars'
@@ -58,6 +58,8 @@ export function parseContent(kind: Kind, raw: string) {
         }
         const e = new ICAL.Event(x, { exceptions: [] })
         if (!e.startDate || !Number.isFinite(unix(e.endDate, e))) throw invalid()
+        // Some invalid BY* combinations only fail when expansion starts.
+        if (validateRecurrence && x.hasProperty('rrule')) e.iterator().next()
         if (
           x.hasProperty('dtend') &&
           (e.startDate.isDate !== e.endDate.isDate || unix(e.endDate, e) <= unix(e.startDate, e))
@@ -255,7 +257,7 @@ export async function write(
   content: string | null,
   headers: Headers,
 ) {
-  const uid = content === null ? null : parseContent(book.kind as Kind, content).uid
+  const uid = content === null ? null : parseContent(book.kind as Kind, content, true).uid
   return db.transaction(async (tx) => {
     await authorize(tx, access, 'write')
     const [locked] = await tx

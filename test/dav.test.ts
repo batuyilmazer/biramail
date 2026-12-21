@@ -184,6 +184,17 @@ it('discovers, creates, queries and renames DAV collections', async () => {
     ).status,
   ).toBe(207)
   expect(await (await call('PROPFIND', home)).text()).toContain('Office')
+  const badRule = raw.replace('FREQ=DAILY', 'FREQ=WEEKLY;BYMONTHDAY=1')
+  expect((await call('PUT', path + 'demo.ics', badRule)).status).toBe(403)
+  expect(
+    (
+      await call(
+        'REPORT',
+        path,
+        '<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><filter><comp-filter name="VCALENDAR"><comp-filter name="VEVENT"><prop-filter name="DTSTAMP"><time-range start="20260101T000000Z"/></prop-filter></comp-filter></comp-filter></filter></calendar-query>',
+      )
+    ).status,
+  ).toBe(400)
   expect((await call('PUT', path + 'demo.ics', raw)).status).toBe(201)
   const report = async (day: string) =>
     (

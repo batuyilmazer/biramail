@@ -557,7 +557,26 @@ export function mountDav(
           .join(''),
       )
     }
-    const range = query && cal ? first(C, 'time-range') : null
+    const ranges = query && cal ? root?.getElementsByTagNameNS(C, 'time-range') : null
+    const range = ranges?.item(0)
+    if (range) {
+      const event = range.parentNode
+      const calendar = event?.parentNode
+      const filter = calendar?.parentNode
+      if (
+        ranges?.length !== 1 ||
+        event?.namespaceURI !== C ||
+        event.localName !== 'comp-filter' ||
+        (event as NonNullable<typeof root>).getAttribute('name') !== 'VEVENT' ||
+        calendar?.namespaceURI !== C ||
+        calendar.localName !== 'comp-filter' ||
+        (calendar as NonNullable<typeof root>).getAttribute('name') !== 'VCALENDAR' ||
+        filter?.namespaceURI !== C ||
+        filter.localName !== 'filter' ||
+        filter.parentNode !== root
+      )
+        throw invalid()
+    }
     const start = time(range?.getAttribute('start'), -Infinity),
       end = time(range?.getAttribute('end'), Infinity)
     if (end <= start) throw invalid()
