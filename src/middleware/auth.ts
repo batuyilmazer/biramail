@@ -4,6 +4,7 @@ import { ADMIN_COOKIE, ADMIN_UI_HEADER, type AdminSessions } from '../admin/sess
 import { parseApiKey } from '../lib/api-key.js'
 import { safeEqual, sha256Hex } from '../lib/crypto.js'
 import { forbidden, unauthorized } from '../lib/errors.js'
+import { legacy, required } from '../lib/scopes.js'
 import type { AppService } from '../services/apps.js'
 import type { AppEnv } from '../types.js'
 
@@ -64,6 +65,15 @@ export function appAuth(apps: AppService) {
     const lastUsed = found.key.lastUsedAt?.getTime() ?? 0
     if (Date.now() - lastUsed > TOUCH_INTERVAL_MS) await apps.touchKey(found.key.id)
 
+    const allowed = found.key.permissions ?? legacy
+    // Mixed patches are checked after schema validation in the account handler.
+    const passwordPatch =
+      c.req.method === 'PATCH' &&
+      /^\/v1\/accounts\/[^/]+$/.test(c.req.path) &&
+      allowed.includes('accounts.password')
+    if (!passwordPatch && !allowed.includes(required(c.req.path, c.req.method)))
+      throw forbidden('Missing key permission')
+    c.set('permissions', allowed)
     c.set('app', found.app)
     c.set('apiKeyId', found.key.id)
     await next()

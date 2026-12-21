@@ -9,6 +9,7 @@ import { baseDomain } from '../lib/base-domain.js'
 import { ApiError, notFound, unauthorized } from '../lib/errors.js'
 import { APP_FEATURES, featurePatchSchema } from '../lib/features.js'
 import { localPartSchema } from '../lib/local-part.js'
+import { permissions, presets } from '../lib/scopes.js'
 import { appSlugSchema } from '../lib/slug.js'
 import { parseBody, parseWith } from '../lib/validation.js'
 import { LogQuerySchema, queryLogs } from '../logs/query.js'
@@ -26,7 +27,7 @@ import {
 import { DEFAULT_DAILY_SEND_LIMIT, type SetupService, setupInputSchema } from '../services/setup.js'
 import type { AppEnv } from '../types.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
-import { appDnsRecords } from './admin/apps.js'
+import { appDnsRecords, appUsage } from './admin/apps.js'
 
 type GuestEnv = AppEnv & { Variables: { pass: Pass } }
 
@@ -42,7 +43,8 @@ const UpdateAppBody = z
     base_domain_access: z.boolean().optional(),
   })
   .refine((b) => Object.values(b).some((v) => v !== undefined), 'nothing to update')
-const CreateKeyBody = z.object({ name: nameSchema })
+
+const CreateKeyBody = z.object({ name: nameSchema, permissions }).strict()
 const SlugQuery = z.object({ slug: z.string().max(64) })
 const AddressQuery = z.object({ local_part: localPartSchema })
 
@@ -187,18 +189,21 @@ export function consoleApiRoutes(deps: {
     })
     return c.json({ app: serializeApp(updated) })
   })
+  router.get('/apps/:id/usage', async (c) =>
+    c.json(await appUsage(db, await ownApp(c.get('pass'), c.req.param('id')))),
+  )
   router.get('/apps/:id/dns', async (c) =>
     c.json(await appDnsRecords(db, await ownApp(c.get('pass'), c.req.param('id')), deps.mxHost)),
   )
   router.post('/apps/:id/keys', async (c) => {
     const app = await ownApp(c.get('pass'), c.req.param('id'))
     const body = await parseBody(c, CreateKeyBody)
-    const { key, record } = await apps.createKey(app.id, body.name)
+    const { key, record } = await apps.createKey(app.id, body.name, body.permissions)
     return c.json({ api_key: { ...serializeKey(record), key } }, 201)
   })
   router.get('/apps/:id/keys', async (c) => {
     const app = await ownApp(c.get('pass'), c.req.param('id'))
-    return c.json({ api_keys: (await apps.listKeys(app.id)).map(serializeKey) })
+    return c.json({ presets, api_keys: (await apps.listKeys(app.id)).map(serializeKey) })
   })
   router.delete('/apps/:id/keys/:keyId', async (c) => {
     const app = await ownApp(c.get('pass'), c.req.param('id'))
@@ -218,7 +223,7 @@ export function consoleApiRoutes(deps: {
     c.json({ tokens: (await deps.passTokens.list(c.get('pass'))).map(serializePassToken) }),
   )
   router.post('/tokens', async (c) => {
-    const body = await parseBody(c, CreateKeyBody)
+    const body = await parseBody(c, z.object({ name: nameSchema }).strict())
     const { token, record } = await deps.passTokens.create(c.get('pass'), body.name)
     return c.json({ token: { ...serializePassToken(record), token } }, 201)
   })

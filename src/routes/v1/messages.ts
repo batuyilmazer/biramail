@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import type { Mailbox, Message } from '../../db/schema.js'
-import { ApiError } from '../../lib/errors.js'
+import { ApiError, forbidden } from '../../lib/errors.js'
 import { requireFeature } from '../../lib/features.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import type { AccountService } from '../../services/accounts.js'
@@ -15,6 +15,10 @@ import {
 import { decodeCursor, encodeCursor, type MessageStore } from '../../services/messages.js'
 import { QuotaExceededError } from '../../services/quota.js'
 import type { AppEnv } from '../../types.js'
+
+function checkSend(permissions: string[] | undefined) {
+  if (permissions && !permissions.includes('emails.send')) throw forbidden('Missing key permission')
+}
 
 /** JMAP keyword syntax (RFC 8621 4.1.1): 1-255 printable ASCII except `( ) { ] % * " \`. */
 const keywordSchema = z
@@ -248,12 +252,14 @@ export function v1MessageRoutes(
       const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
       const message = await store.get(account.id, id(c.req.param('messageId')))
       const body = await parseBody(c, replySchema)
+      if (body.mode === 'send') checkSend(c.get('permissions'))
       return c.json(result(await actions.reply(c.get('app'), account, message, body)), 201)
     })
     .post('/:accountId/messages/:messageId/forward', jsonLimit, async (c) => {
       const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
       const message = await store.get(account.id, id(c.req.param('messageId')))
       const body = await parseBody(c, forwardSchema)
+      if (body.mode === 'send') checkSend(c.get('permissions'))
       return c.json(result(await actions.forward(c.get('app'), account, message, body)), 201)
     })
     .post('/:accountId/drafts', jsonLimit, async (c) => {
@@ -264,6 +270,7 @@ export function v1MessageRoutes(
     .post('/:accountId/drafts/:messageId/send', async (c) => {
       const account = await accounts.get(c.get('app'), id(c.req.param('accountId')))
       const draft = await store.get(account.id, id(c.req.param('messageId')))
+      checkSend(c.get('permissions'))
       const sent = await actions.sendDraft(c.get('app'), account, draft)
       return c.json({ sent: { id: sent.id } }, 201)
     })

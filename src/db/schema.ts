@@ -121,6 +121,7 @@ export const apiKeys = pgTable(
     prefix: text('prefix').notNull().unique(),
     /** SHA-256 of the full key, hex. The plain key is shown once and never stored. */
     keyHash: text('key_hash').notNull(),
+    permissions: text('permissions').array(),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -147,6 +148,9 @@ export const mailAccounts = pgTable(
     kind: text('kind').notNull().default('person'),
     /** scrypt hash (see `lib/password.ts`). Used for IMAP/JMAP/SMTP login later. */
     passwordHash: text('password_hash').notNull(),
+    /** True inherits the app feature. False opts this account out. */
+    calendars: boolean('calendars').notNull().default(true),
+    contacts: boolean('contacts').notNull().default(true),
     /** External addresses that get a copy of every accepted, non-junk message (forwarding). */
     forwardTo: text('forward_to').array().notNull().default(sql`'{}'::text[]`),
     /** With forwarding on: also keep the message in this account (false: forward only). */
@@ -1272,4 +1276,33 @@ export const tlsReports = pgTable(
     uniqueIndex('tls_reports_org_report').on(t.organization, t.reportId),
     index('tls_reports_end').on(t.endAt),
   ],
+)
+
+export const collections = pgTable(
+  'dav_collections',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    owner: uuid('owner')
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    revision: integer('revision').default(0).notNull(),
+  },
+  (t) => [unique().on(t.owner, t.kind, t.slug)],
+)
+export const items = pgTable(
+  'dav_items',
+  {
+    collection: uuid('collection')
+      .notNull()
+      .references(() => collections.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    uid: text('uid'),
+    content: text('content'),
+    etag: text('etag'),
+    revision: integer('revision').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.collection, t.path] }), unique().on(t.collection, t.uid)],
 )

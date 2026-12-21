@@ -1,14 +1,16 @@
-import { and, eq } from 'drizzle-orm'
+import { and, count, eq, gte, isNull, sum } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Db } from '../../db/client.js'
-import { type App, mailAccounts } from '../../db/schema.js'
+import { type App, apiKeys, emailEvents, mailAccounts } from '../../db/schema.js'
 import { baseDomain } from '../../lib/base-domain.js'
 import { notFound } from '../../lib/errors.js'
 import { featurePatchSchema } from '../../lib/features.js'
+import { permissions, presets } from '../../lib/scopes.js'
 import { appSlugSchema } from '../../lib/slug.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import { dkimTxt, signingKey } from '../../outbound/dkim.js'
+import { countRecipientsLast24h } from '../../outbound/queue.js'
 import { serializeAccount } from '../../services/accounts.js'
 import { type AppService, serializeApp, serializeKey } from '../../services/apps.js'
 import type { AppEnv } from '../../types.js'
@@ -58,9 +60,41 @@ const UpdateAppBody = z
       ),
     'nothing to update',
   )
-const CreateKeyBody = z.object({ name: nameSchema })
+
+const CreateKeyBody = z.object({ name: nameSchema, permissions }).strict()
 const PauseBody = z.object({ reason: z.string().trim().min(1).max(500).optional() })
 const IdParam = z.uuid()
+
+export async function appUsage(db: Db, app: App) {
+  const [[accounts], [keys], [deliveries], sent] = await Promise.all([
+    db
+      .select({ n: count(), bytes: sum(mailAccounts.usedBytes) })
+      .from(mailAccounts)
+      .where(eq(mailAccounts.appId, app.id)),
+    db
+      .select({ n: count() })
+      .from(apiKeys)
+      .where(and(eq(apiKeys.appId, app.id), isNull(apiKeys.revokedAt))),
+    db
+      .select({ n: count() })
+      .from(emailEvents)
+      .where(
+        and(
+          eq(emailEvents.appId, app.id),
+          eq(emailEvents.type, 'delivered'),
+          gte(emailEvents.createdAt, new Date(Date.now() - 86400000)),
+        ),
+      ),
+    countRecipientsLast24h(db, app.id),
+  ])
+  return {
+    accounts: accounts?.n ?? 0,
+    used_bytes: Number(accounts?.bytes ?? 0),
+    active_keys: keys?.n ?? 0,
+    delivered: deliveries?.n ?? 0,
+    sent,
+  }
+}
 
 /**
  * DNS records the app's mail domain needs; creates its DKIM key on first use.
@@ -162,17 +196,27 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
         const app = await apps.resumeSending(id(c.req.param('id')))
         return c.json({ app: serializeApp(app) })
       })
+      .get('/:id/usage', async (c) =>
+        c.json(await appUsage(db, await apps.get(id(c.req.param('id'))))),
+      )
       .get('/:id/dns', async (c) =>
         c.json(await appDnsRecords(db, await apps.get(id(c.req.param('id'))), mxHost)),
       )
       .post('/:id/keys', async (c) => {
         const body = await parseBody(c, CreateKeyBody)
-        const { key, record } = await apps.createKey(id(c.req.param('id')), body.name)
+        const { key, record } = await apps.createKey(
+          id(c.req.param('id')),
+          body.name,
+          body.permissions,
+        )
         // The plain key is returned exactly once.
         return c.json({ api_key: { ...serializeKey(record), key } }, 201)
       })
       .get('/:id/keys', async (c) =>
-        c.json({ api_keys: (await apps.listKeys(id(c.req.param('id')))).map(serializeKey) }),
+        c.json({
+          presets,
+          api_keys: (await apps.listKeys(id(c.req.param('id')))).map(serializeKey),
+        }),
       )
       .delete('/:id/keys/:keyId', async (c) => {
         const record = await apps.revokeKey(id(c.req.param('id')), id(c.req.param('keyId')))
