@@ -1,0 +1,1 @@
+ALTER TABLE "mail_accounts" ADD COLUMN "kind" text DEFAULT 'person' NOT NULL;

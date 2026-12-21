@@ -32,6 +32,8 @@ export interface CreateAccountInput {
   domain?: string
   displayName?: string | null
   password?: string
+  /** `agent`: an AI's mailbox, worked through the API/MCP, without a password. */
+  kind?: 'person' | 'agent'
 }
 
 /**
@@ -63,8 +65,13 @@ export class AccountService {
         .where(eq(baseAddresses.localPart, input.localPart.toLowerCase()))
       if (held && held.appId !== app.id) throw conflict('This address already exists')
     }
-    const generatedPassword = input.password ? undefined : randomBase62(24)
-    const passwordHash = await hashPassword(input.password ?? (generatedPassword as string))
+    const agent = input.kind === 'agent'
+    if (agent && input.password) {
+      throw new ApiError(422, 'validation_error', 'Agent mailboxes have no password')
+    }
+    // Agents get an unknown random password: nobody can log in with it.
+    const generatedPassword = input.password || agent ? undefined : randomBase62(24)
+    const passwordHash = await hashPassword(input.password ?? generatedPassword ?? randomBase62(48))
     try {
       const account = await this.db.transaction(async (tx) => {
         // Locks the app row so concurrent creates cannot pass the limit together.
@@ -95,6 +102,7 @@ export class AccountService {
             localPart: input.localPart,
             address: `${input.localPart}@${domain}`,
             displayName: input.displayName ?? null,
+            kind: agent ? 'agent' : 'person',
             passwordHash,
           })
           .returning()
@@ -145,6 +153,9 @@ export class AccountService {
     },
   ): Promise<MailAccount> {
     const set: Partial<typeof mailAccounts.$inferInsert> = { updatedAt: new Date() }
+    if (patch.password !== undefined && (await this.get(app, id)).kind === 'agent') {
+      throw new ApiError(422, 'validation_error', 'Agent mailboxes have no password')
+    }
     if (patch.displayName !== undefined) set.displayName = patch.displayName
     if (patch.calendars !== undefined) set.calendars = patch.calendars
     if (patch.contacts !== undefined) set.contacts = patch.contacts
@@ -260,6 +271,7 @@ export function serializeAccount(a: MailAccount, app?: Pick<App, 'defaultQuotaBy
     calendars: a.calendars,
     contacts: a.contacts,
     display_name: a.displayName,
+    kind: a.kind,
     forwarding: { to: a.forwardTo, keep_copy: a.forwardKeepCopy },
     plus_addressing: a.plusAddressing,
     send_delay_seconds: a.sendDelaySeconds,

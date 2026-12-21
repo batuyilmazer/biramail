@@ -699,4 +699,23 @@ export const TR: Record<string, string> = {
     'Uyarılar yalnızca loglanıyor. Telegram üzerinden almak için TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID ayarlayın.',
   'Test alert from {brand}': '{brand} deneme uyarısı',
   'Alerts reach this chat. Nothing is wrong.': 'Uyarılar bu sohbete ulaşıyor. Sorun yok.',
+  'The AI may send mail (at most {n} a day). Otherwise it only saves drafts for you.':
+    'AI mail gönderebilsin (günde en fazla {n}). Aksi halde yalnızca senin için taslak kaydeder.',
+  'Connect your mailbox': 'Posta kutunu bağla',
+  'The AI sees only this mailbox: it can read, search and sort your mail.':
+    'AI yalnızca bu kutuyu görür: maillerini okuyabilir, arayabilir ve düzenleyebilir.',
+  'Mail password': 'Mail şifresi',
+  'Administrator or developer? Sign in to the console to grant access to apps. If you sign in with an email link, reload this page afterwards.':
+    'Yönetici ya da geliştirici misin? Uygulamalara erişim vermek için konsola giriş yap. E-posta bağlantısıyla giriş yaparsan sonra bu sayfayı yenile.',
+  'Only this mailbox:': 'Yalnız bu kutu:',
+  'Full access gives no mail tools: to let an AI read mail, pick one app or one mailbox.':
+    "Tam erişim mail araçlarını içermez: AI'nın mail okuması için bir uygulama ya da bir kutu seç.",
+  'Too many wrong passwords. Try again in 15 minutes.':
+    'Çok fazla yanlış şifre. 15 dakika sonra tekrar dene.',
+  'This mailbox cannot be connected.': 'Bu kutu bağlanamıyor.',
+  'Wrong address or password.': 'Adres ya da şifre yanlış.',
+  'You have no access to this mailbox.': 'Bu kutuya erişimin yok.',
+  'one mailbox': 'tek kutu',
+  'may send': 'gönderebilir',
+  'drafts only': 'yalnız taslak',
 }

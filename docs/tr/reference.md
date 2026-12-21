@@ -532,7 +532,14 @@ HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları
 | --- | --- | --- |
 | `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
 | `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
-| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mesajlar, alan adları, webhook'lar, magic link, davet kodu, adresler, kişiler, konular, segmentler, bültenler (`send_broadcast` yıkıcı işaretli) |
+| `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mail araçları (aşağıda), alan adları, webhook'lar, magic link, davet kodu, adresler, kişiler, konular, segmentler, bültenler (`send_broadcast` yıkıcı işaretli) |
+| `bmo_...` tek kutu izni | tek posta kutusu | `get_mailbox` ve o kutunun mail araçları |
+
+Admin ve misafir bağlantıları uygulama anahtarının yönetim araçlarını `app_id` ile alır: hesap
+ayarları ve yönlendirme (`update_account`), silmeler (`delete_account`, `delete_webhook`,
+`delete_domain`, `release_address`), şablonlar, kişiler, konular, segmentler, bültenler, davet
+kodları; admin ayrıca `get_warmup` / `update_warmup`. Mail okuma ve gönderme bu bağlantılarda
+bilerek yoktur (karar A2): AI'nın mail okuması için tek uygulama ya da tek kutu izni gerekir.
 
 Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
 araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,
@@ -557,12 +564,39 @@ Authenticate.
   Loopback dönüş adresleri (`localhost`, `127.0.0.1`) port fark etmeksizin eşleşir.
 - `GET /oauth/authorize` aynı siteden bir yönlendirmeyle `/console/oauth` izin sayfasına geçer
   (konsol çerezleri `SameSite=Strict`). Giriş yoksa konsol girişi açılır ve geri döner. Kullanıcı
-  erişimi seçer: her şey (yönetici ya da misafirin kendi uygulamaları) veya tek uygulama.
+  erişimi seçer: her şey (yönetici ya da misafirin kendi uygulamaları), tek uygulama ya da tek kutu.
 - `POST /oauth/token`: `authorization_code` (S256 PKCE zorunlu, kod 5 dk ve tek kullanımlık; ikinci
   kullanım bağlantıyı iptal eder) ve `refresh_token` (her yenilemede ikisi de döner, eskisi
   geçersizleşir). Erişim anahtarı `bmo_...` 1 saat, yenileme 30 gün. `POST /oauth/revoke` (RFC 7009).
 - Bağlantılar konsolun MCP sayfasında listelenir ve kesilebilir (`/admin/oauth/grants`,
   `/console/api/oauth/grants`). Misafirin daveti askıya alınınca anahtarları da çalışmaz.
+
+### AI mail araçları ve kişisel asistan
+
+Mail araçları bir posta kutusunda çalışır: `list_mailboxes`, `list_messages` (klasör, tam metin
+arama `q`, `since` = şu zamandan sonra gelenler, `unread`, `label`, sayfalama), `get_message`,
+`get_thread`, `get_attachment` (metin dosyaları metin, diğerleri base64, en fazla 5 MB),
+`update_message` (okundu, yıldız, taşıma, `add_labels` / `remove_labels`), `delete_message`,
+`reply_message` ve `forward_message` (`mode: draft` yalnız Taslaklar'a kaydeder), `create_draft`,
+`send_draft`. REST karşılıkları: `GET /v1/accounts/:id/threads/:threadId`,
+`GET …/messages/:mid/attachments/:index`, `POST …/messages/:mid/reply`, `POST …/messages/:mid/forward`,
+`POST …/drafts`, `POST …/drafts/:mid/send`. Gönderimler normal gönderim kontrollerinden geçer ve
+Gönderilenler'e kopyalanır; etiketler IMAP/JMAP keyword'üdür.
+
+**Tek kutu izni (A4):** izin sayfasında herkes "Posta kutunu bağla" ile adres ve mail şifresiyle
+girer (arkadaşlar dahil); admin ve misafirler kendi uygulamalarındaki bir kutuyu da seçebilir. Bağlanan
+AI yalnız o kutuyu görür.
+
+**Gönderme izni (A3):** "AI mail gönderebilsin" kutusu varsayılan kapalı: AI yalnız taslak yazar,
+`send_draft` / `send_message` yoktur. Açıksa gönderir; izin başına günde en fazla 50 (`ai_send_limit`),
+normal giden limitleri de geçerli.
+
+**Brifing (A5):** servis LLM çalıştırmaz. Brifingi AI istemcisi yapar (ör. her sabah Claude
+zamanlanmış görevi `since` ya da `unread` ile listeler, özetler, iş gerekenleri etiketler).
+
+**Ajan kutuları (A6):** app, AI ajanları için `kind: "agent"` kutu açar (ör. `destek@shop.bira.pizza`).
+Şifresi yoktur, IMAP/JMAP/SMTP girişi reddedilir; ajan mail araçlarıyla çalışır, `email.received`
+webhook'u ile haberdar olur. App'in hesap ve gönderim limitleri geçerlidir.
 
 ## Geliştirici davetleri (pass) ve misafirler
 

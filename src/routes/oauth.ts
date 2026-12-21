@@ -10,10 +10,12 @@ import {
 } from '../admin/session.js'
 import type { App, OAuthClient, Pass } from '../db/schema.js'
 import { language, t } from '../i18n/index.js'
+import type { AccountAuthenticator } from '../jmap/auth.js'
 import { brandName } from '../lib/brand.js'
 import type { Logger } from '../lib/logger.js'
 import type { AppService } from '../services/apps.js'
 import {
+  DEFAULT_AI_SEND_LIMIT,
   isCimdClientId,
   OAuthError,
   type OAuthService,
@@ -234,6 +236,10 @@ export function consoleOAuthRoutes(deps: {
   passes: PassService
   apps: AppService
   logger: Logger
+  /** Checks a mailbox's address and password (mailbox grants, decision A4). */
+  mailboxAuth: Pick<AccountAuthenticator, 'verify'>
+  /** Mailboxes of the given apps, for admins and guests picking one. */
+  mailboxesOf: (appIds: string[]) => Promise<{ id: string; appId: string; address: string }[]>
 }) {
   type Who = { role: 'admin' } | { role: 'guest'; pass: Pass }
 
@@ -307,11 +313,17 @@ export function consoleOAuthRoutes(deps: {
           escapeHtml(brandName()),
         )}</p><p class="muted">${t('If you allow it, you are sent to {host}.').replace('{host}', `<span class="mono">${escapeHtml(redirect.host)}</span>`)}${loopback ? ` ${t('This is an app on your computer (e.g. Claude Code). Do not allow it if you did not start the connection.')}` : ''}</p>`
 
+      const hidden = PARAM_KEYS.map(
+        (k) => `<input type="hidden" name="${k}" value="${escapeHtml(p[k])}">`,
+      ).join('')
+      const sendBox = `<label class="check"><input type="checkbox" name="can_send" value="1"> ${t('The AI may send mail (at most {n} a day). Otherwise it only saves drafts for you.').replace('{n}', String(DEFAULT_AI_SEND_LIMIT))}</label>`
       const user = await who(c)
       if (!user) {
         return page(
           c,
-          `<div class="card login-card">${intro}<p>${t('Sign in first to continue. If you sign in with an email link, reload this page afterwards.')}</p><p><a class="button" href="/console/login?next=${encodeURIComponent(self)}">${t('Sign in')}</a></p></div>`,
+          `<form method="post" action="/console/oauth" class="card login-card">${intro}<h2>${t('Connect your mailbox')}</h2><p class="muted">${t('The AI sees only this mailbox: it can read, search and sort your mail.')}</p>${hidden}<input type="hidden" name="kind" value="mailbox"><label>${t('Email address')}<input name="address" type="email" autocomplete="username" required></label><label>${t('Mail password')}<input name="password" type="password" autocomplete="current-password" required></label>${sendBox}<div class="row"><button type="submit" name="decision" value="allow">${t('Allow')}</button> <button type="submit" name="decision" value="deny" class="link">${t('Deny')}</button></div></form><div class="card login-card"><p>${t('Administrator or developer? Sign in to the console to grant access to apps. If you sign in with an email link, reload this page afterwards.')}</p><p><a class="button" href="/console/login?next=${encodeURIComponent(self)}">${t('Sign in')}</a></p></div>`,
+          200,
+          redirect.origin,
         )
       }
 
@@ -321,21 +333,23 @@ export function consoleOAuthRoutes(deps: {
         user.role === 'admin'
           ? t('Administrator: all apps and settings')
           : t('All my apps (those my invite allows)')
+      const boxes = await deps.mailboxesOf(apps.map((a) => a.id))
       const options = [
         `<option value="">${escapeHtml(all)}</option>`,
         ...apps.map(
           (a) =>
             `<option value="${escapeHtml(a.id)}">${t('Only this app:')} ${escapeHtml(a.name)} (${escapeHtml(a.slug)})</option>`,
         ),
+        ...boxes.map(
+          (b) =>
+            `<option value="mailbox:${escapeHtml(b.id)}">${t('Only this mailbox:')} ${escapeHtml(b.address)}</option>`,
+        ),
       ].join('')
-      const hidden = PARAM_KEYS.map(
-        (k) => `<input type="hidden" name="${k}" value="${escapeHtml(p[k])}">`,
-      ).join('')
       const as =
         user.role === 'admin' ? t('administrator') : escapeHtml(user.pass.email ?? t('guest'))
       return page(
         c,
-        `<form method="post" action="/console/oauth" class="card login-card">${intro}<p class="muted">${t('Signed in as:')} ${as}</p>${hidden}<label>${t('Access')}<select name="app">${options}</select></label><div class="row"><button type="submit" name="decision" value="allow">${t('Allow')}</button> <button type="submit" name="decision" value="deny" class="link">${t('Deny')}</button></div></form>`,
+        `<form method="post" action="/console/oauth" class="card login-card">${intro}<p class="muted">${t('Signed in as:')} ${as}</p>${hidden}<label>${t('Access')}<select name="app">${options}</select></label><p class="muted">${t('Full access gives no mail tools: to let an AI read mail, pick one app or one mailbox.')}</p>${sendBox}<div class="row"><button type="submit" name="decision" value="allow">${t('Allow')}</button> <button type="submit" name="decision" value="deny" class="link">${t('Deny')}</button></div></form>`,
         200,
         redirect.origin,
       )
@@ -347,12 +361,72 @@ export function consoleOAuthRoutes(deps: {
       if (v instanceof Response) return v
       if (v.error)
         return c.redirect(redirectWith(p.redirect_uri, { error: v.error, state: p.state }))
-      const user = await who(c)
-      if (!user) return errorPage(c, t('No session. Start the connection again from the client.'))
       if (form.decision !== 'allow') {
         return c.redirect(redirectWith(p.redirect_uri, { error: 'access_denied', state: p.state }))
       }
-      const appId = typeof form.app === 'string' && form.app ? form.app : null
+      const canSend = form.can_send === '1'
+      const done = (code: string) =>
+        c.redirect(redirectWith(p.redirect_uri, { code, state: p.state, iss: deps.urls.issuer }))
+
+      // The mailbox's owner, signed in with its address and password.
+      if (form.kind === 'mailbox') {
+        const address = typeof form.address === 'string' ? form.address : ''
+        const password = typeof form.password === 'string' ? form.password : ''
+        const auth = await deps.mailboxAuth.verify(address, password)
+        if (!auth.ok) {
+          return errorPage(
+            c,
+            auth.reason === 'locked'
+              ? t('Too many wrong passwords. Try again in 15 minutes.')
+              : auth.reason === 'suspended'
+                ? t('This mailbox cannot be connected.')
+                : t('Wrong address or password.'),
+          )
+        }
+        const code = await deps.oauth.createCode({
+          client: v.client,
+          redirectUri: p.redirect_uri,
+          codeChallenge: p.code_challenge,
+          owner: { role: 'mailbox' },
+          mailbox: { accountId: auth.account.id, canSend },
+        })
+        deps.logger.info('oauth consent', {
+          client_id: v.client.id,
+          role: 'mailbox',
+          account_id: auth.account.id,
+          can_send: canSend,
+        })
+        return done(code)
+      }
+
+      const user = await who(c)
+      if (!user) return errorPage(c, t('No session. Start the connection again from the client.'))
+      const choice = typeof form.app === 'string' ? form.app : ''
+      if (choice.startsWith('mailbox:')) {
+        const accountId = choice.slice('mailbox:'.length)
+        const mine =
+          user.role === 'admin' ? await deps.apps.list() : await deps.passes.appsOf(user.pass.id)
+        const boxes = await deps.mailboxesOf(mine.map((a) => a.id))
+        if (!boxes.some((b) => b.id === accountId)) {
+          return errorPage(c, t('You have no access to this mailbox.'))
+        }
+        const code = await deps.oauth.createCode({
+          client: v.client,
+          redirectUri: p.redirect_uri,
+          codeChallenge: p.code_challenge,
+          owner:
+            user.role === 'admin' ? { role: 'admin' } : { role: 'guest', passId: user.pass.id },
+          mailbox: { accountId, canSend },
+        })
+        deps.logger.info('oauth consent', {
+          client_id: v.client.id,
+          role: user.role,
+          account_id: accountId,
+          can_send: canSend,
+        })
+        return done(code)
+      }
+      const appId = choice || null
       if (appId) {
         const allowed =
           user.role === 'admin'

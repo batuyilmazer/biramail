@@ -1,5 +1,5 @@
 {
-  "id": "34d19e29-60ec-4150-94e5-dc3f796e84d1",
+  "id": "a59dcd70-e428-4e14-95e3-0da81c9afac6",
   "prevId": "61be661a-f45d-4fe2-aa91-a40e37685e5c",
   "version": "7",
   "dialect": "postgresql",
@@ -38,12 +38,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "permissions": {
-          "name": "permissions",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
         },
         "last_used_at": {
           "name": "last_used_at",
@@ -893,81 +887,6 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.dav_collections": {
-      "name": "dav_collections",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "owner": {
-          "name": "owner",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "slug": {
-          "name": "slug",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "dav_collections_owner_mail_accounts_id_fk": {
-          "name": "dav_collections_owner_mail_accounts_id_fk",
-          "tableFrom": "dav_collections",
-          "tableTo": "mail_accounts",
-          "columnsFrom": [
-            "owner"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "dav_collections_owner_kind_slug_unique": {
-          "name": "dav_collections_owner_kind_slug_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "owner",
-            "kind",
-            "slug"
-          ]
-        }
-      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1976,86 +1895,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.dav_items": {
-      "name": "dav_items",
-      "schema": "",
-      "columns": {
-        "collection": {
-          "name": "collection",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "path": {
-          "name": "path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "uid": {
-          "name": "uid",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "content": {
-          "name": "content",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "etag": {
-          "name": "etag",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "dav_items_collection_dav_collections_id_fk": {
-          "name": "dav_items_collection_dav_collections_id_fk",
-          "tableFrom": "dav_items",
-          "tableTo": "dav_collections",
-          "columnsFrom": [
-            "collection"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "dav_items_collection_path_pk": {
-          "name": "dav_items_collection_path_pk",
-          "columns": [
-            "collection",
-            "path"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "dav_items_collection_uid_unique": {
-          "name": "dav_items_collection_uid_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "collection",
-            "uid"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.jmap_change_floors": {
       "name": "jmap_change_floors",
       "schema": "",
@@ -2672,20 +2511,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "calendars": {
-          "name": "calendars",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "contacts": {
-          "name": "contacts",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
         },
         "forward_to": {
           "name": "forward_to",
@@ -3425,6 +3250,39 @@
           "primaryKey": false,
           "notNull": false
         },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "can_send": {
+          "name": "can_send",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "send_limit": {
+          "name": "send_limit",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 50
+        },
+        "sends_day": {
+          "name": "sends_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sends_count": {
+          "name": "sends_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "code_hash": {
           "name": "code_hash",
           "type": "text",
@@ -3537,6 +3395,19 @@
           "tableTo": "apps",
           "columnsFrom": [
             "app_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "oauth_grants_account_id_mail_accounts_id_fk": {
+          "name": "oauth_grants_account_id_mail_accounts_id_fk",
+          "tableFrom": "oauth_grants",
+          "tableTo": "mail_accounts",
+          "columnsFrom": [
+            "account_id"
           ],
           "columnsTo": [
             "id"

@@ -141,6 +141,11 @@ export const mailAccounts = pgTable(
     /** Full address, lowercase. Globally unique. */
     address: text('address').notNull().unique(),
     displayName: text('display_name'),
+    /**
+     * `person`, or `agent`: a mailbox an AI works in through the API/MCP. Agents have no
+     * password (IMAP, JMAP and SMTP logins are refused).
+     */
+    kind: text('kind').notNull().default('person'),
     /** scrypt hash (see `lib/password.ts`). Used for IMAP/JMAP/SMTP login later. */
     passwordHash: text('password_hash').notNull(),
     /** True inherits the app feature. False opts this account out. */
@@ -867,11 +872,19 @@ export const oauthGrants = pgTable(
       .references(() => oauthClients.id, { onDelete: 'cascade' }),
     clientName: text('client_name'),
     redirectUri: text('redirect_uri').notNull(),
-    /** `admin` or `guest`: whose rights the token carries. */
+    /** `admin`, `guest` or `mailbox` (the mailbox's owner, signed in with its password). */
     role: text('role').notNull(),
     passId: uuid('pass_id').references(() => passes.id, { onDelete: 'cascade' }),
     /** Set = the token acts as this one app only. */
     appId: uuid('app_id').references(() => apps.id, { onDelete: 'cascade' }),
+    /** Set = the token works on this one mailbox only (mail tools); appId is its app. */
+    accountId: uuid('account_id').references(() => mailAccounts.id, { onDelete: 'cascade' }),
+    /** Mailbox grants: the AI may send; otherwise it only saves drafts. */
+    canSend: boolean('can_send').notNull().default(false),
+    /** Mailbox grants: most messages the AI may send per UTC day. */
+    sendLimit: integer('send_limit').notNull().default(50),
+    sendsDay: date('sends_day', { mode: 'string' }),
+    sendsCount: integer('sends_count').notNull().default(0),
     codeHash: text('code_hash').unique(),
     codeChallenge: text('code_challenge'),
     codeExpiresAt: timestamp('code_expires_at', { withTimezone: true }),

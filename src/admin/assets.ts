@@ -1356,7 +1356,7 @@ async function pageMcp() {
     grants.length
       ? table([t('Client'), t('Redirect URL'), t('Access'), t('Last used'), ''], grants.map((g) => h('tr', {},
         h('td', {}, g.client_name || g.client_id), h('td', { class: 'mono' }, g.redirect_host || ''),
-        h('td', {}, g.app_id ? t('single app') : g.role === 'admin' ? t('administrator') : t('all apps')),
+        h('td', {}, g.account_id ? t('one mailbox') + ' · ' + (g.can_send ? t('may send') : t('drafts only')) : g.app_id ? t('single app') : g.role === 'admin' ? t('administrator') : t('all apps')),
         h('td', {}, fmtTime(g.last_used_at)),
         h('td', {}, h('button', { class: 'danger', onclick: async () => { if (!confirm(t('Disconnect this client?'))) return; await api('DELETE', '/oauth/grants/' + g.id); pageMcp() } }, t('Disconnect'))))))
       : h('p', { class: 'muted' }, t('No connected clients yet.')),
