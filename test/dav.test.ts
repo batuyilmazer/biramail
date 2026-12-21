@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
 import { Biramail } from '../sdk/src/index.js'
 import { apiKeys } from '../src/db/schema.js'
 import { presets } from '../src/lib/scopes.js'
-import { list, overlaps, repository, write } from '../src/services/dav.js'
+import { list, overlaps, parseContent, repository, write } from '../src/services/dav.js'
 import { setupTestApp } from './helpers.js'
 
 let t: Awaited<ReturnType<typeof setupTestApp>>
@@ -16,6 +16,30 @@ beforeEach(() => t.reset())
 afterAll(() => t.close())
 const raw =
   'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:demo\r\nDTSTART;VALUE=DATE:20260101\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20260102\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
+const timed = (details: string) =>
+  raw.replace(
+    'DTSTART;VALUE=DATE:20260101',
+    'DTSTART;TZID=America/New_York:20260307T090000' + details,
+  )
+
+it('uses the elapsed time between independently zoned endpoints across recurrences', () => {
+  const event = timed('\r\nDTEND;TZID=America/Chicago:20260307T093000')
+  for (const end of [Date.UTC(2026, 2, 7, 15, 30), Date.UTC(2026, 2, 8, 14, 30)]) {
+    expect(overlaps(event, end / 1000 - 1, end / 1000)).toBe(true)
+    expect(overlaps(event, end / 1000, end / 1000 + 1)).toBe(false)
+  }
+})
+it.each(['-PT1H', 'PT0S'])('rejects explicit duration %s', (duration) => {
+  expect(() => parseContent('calendars', timed('\r\nDURATION:' + duration))).toThrow(
+    'Invalid DAV data',
+  )
+})
+it('keeps implicit instants and positive durations in the start zone', () => {
+  const start = Date.UTC(2026, 2, 7, 14) / 1000
+  expect(overlaps(timed(''), start, start + 1)).toBe(true)
+  expect(overlaps(timed(''), start + 1, start + 2)).toBe(false)
+  expect(overlaps(timed('\r\nDURATION:PT1H'), start + 1, start + 2)).toBe(true)
+})
 it('filters recurring all day events', () => {
   const day = Date.UTC(2026, 0, 1) / 1000
   expect(overlaps(raw, day + 86400, day + 172800)).toBe(false)
@@ -196,6 +220,22 @@ it('discovers, creates, queries and renames DAV collections', async () => {
     ).status,
   ).toBe(400)
   expect((await call('PUT', path + 'demo.ics', raw)).status).toBe(201)
+  const query = async (version: string, uid: string) => {
+    const response = await call(
+      'REPORT',
+      path,
+      `<calendar-query xmlns="urn:ietf:params:xml:ns:caldav">
+      <filter><comp-filter name="VCALENDAR">
+        <prop-filter name="VERSION"><text-match>${version}</text-match></prop-filter>
+        <comp-filter name="VEVENT"><prop-filter name="UID"><text-match>${uid}</text-match></prop-filter></comp-filter>
+      </comp-filter></filter></calendar-query>`,
+    )
+    expect(response.status).toBe(207)
+    return response.text()
+  }
+  expect(await query('2.0', 'demo')).toContain('demo.ics')
+  expect(await query('3.0', 'demo')).not.toContain('demo.ics')
+  expect(await query('2.0', 'other')).not.toContain('demo.ics')
   const report = async (day: string) =>
     (
       await call(

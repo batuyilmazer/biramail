@@ -127,6 +127,9 @@ function queryFilter(root: ReturnType<typeof parse>, kind: Kind) {
   const tests = props.map((p) => {
     const name = p.getAttribute('name')?.toLowerCase()
     if (!name) throw invalid()
+    const parent = p.parentNode
+    if (cal && (parent?.namespaceURI !== C || parent.localName !== 'comp-filter')) throw invalid()
+    const calendarProperty = cal && (parent as typeof p).getAttribute('name') === 'VCALENDAR'
     const absent = p.getElementsByTagNameNS(ns, 'is-not-defined').length > 0
     const text = Array.from(p.getElementsByTagNameNS(ns, 'text-match')).map((m) => {
       const value = m.textContent?.toLowerCase() ?? ''
@@ -142,8 +145,8 @@ function queryFilter(root: ReturnType<typeof parse>, kind: Kind) {
               ? s.endsWith(value)
               : s.includes(value))
     })
-    return (component: ICAL.Component) => {
-      const values = component.getAllProperties(name)
+    return (component: ICAL.Component, root: ICAL.Component) => {
+      const values = (calendarProperty ? root : component).getAllProperties(name)
       if (absent) return !values.length
       return values.some((v) => {
         const value = v.getValues().flat(Infinity).join(' ').toLowerCase()
@@ -160,7 +163,7 @@ function queryFilter(root: ReturnType<typeof parse>, kind: Kind) {
     if (!tests.length) return true
     const item = parseContent(kind, raw).root
     return (cal ? item.getAllSubcomponents('vevent') : [item]).some((component) =>
-      all ? tests.every((t) => t(component)) : tests.some((t) => t(component)),
+      all ? tests.every((t) => t(component, item)) : tests.some((t) => t(component, item)),
     )
   }
 }

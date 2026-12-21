@@ -48,6 +48,7 @@ export function parseContent(kind: Kind, raw: string, validateRecurrence = false
         if (
           x.getAllProperties('dtstart').length !== 1 ||
           x.getAllProperties('dtend').length > 1 ||
+          x.getAllProperties('duration').length > 1 ||
           (x.hasProperty('dtend') && x.hasProperty('duration'))
         )
           throw invalid()
@@ -57,12 +58,15 @@ export function parseContent(kind: Kind, raw: string, validateRecurrence = false
           exceptions.add(String(rid))
         }
         const e = new ICAL.Event(x, { exceptions: [] })
-        if (!e.startDate || !Number.isFinite(unix(e.endDate, e))) throw invalid()
+        if (!e.startDate || (x.hasProperty('duration') && !(e.duration.toSeconds() > 0)))
+          throw invalid()
+        const end = endUnix(e)
+        if (!Number.isFinite(end)) throw invalid()
         // Some invalid BY* combinations only fail when expansion starts.
         if (validateRecurrence && x.hasProperty('rrule')) e.iterator().next()
         if (
           x.hasProperty('dtend') &&
-          (e.startDate.isDate !== e.endDate.isDate || unix(e.endDate, e) <= unix(e.startDate, e))
+          (e.startDate.isDate !== e.endDate.isDate || end <= unix(e.startDate, e))
         )
           throw invalid()
       }
@@ -72,10 +76,19 @@ export function parseContent(kind: Kind, raw: string, validateRecurrence = false
     throw invalid()
   }
 }
+function endUnix(event: ICAL.Event) {
+  return unix(event.endDate, event, event.component.hasProperty('dtend') ? 'dtend' : 'dtstart')
+}
+// An explicit timed DTEND fixes the elapsed duration across recurrences.
+// ical.js treats unresolved IANA zones as floating when deriving it.
+function elapsedSeconds(event: ICAL.Event) {
+  if (!event.component.hasProperty('dtend') || event.startDate.isDate) return null
+  return endUnix(event) - unix(event.startDate, event)
+}
 // ical.js resolves embedded VTIMEZONEs. Resolve floating IANA references per occurrence
 // so that a recurring wall time survives daylight-saving transitions.
-function unix(date: ICAL.Time, event: ICAL.Event) {
-  const tz = event.component.getFirstProperty('dtstart')?.getParameter('tzid')
+function unix(date: ICAL.Time, event: ICAL.Event, property: 'dtstart' | 'dtend' = 'dtstart') {
+  const tz = event.component.getFirstProperty(property)?.getParameter('tzid')
   if (!date.isDate && date.zone.tzid === 'floating' && typeof tz === 'string') {
     try {
       return (
@@ -99,17 +112,18 @@ export function overlaps(raw: string, start: number, end: number) {
   for (const part of parts) {
     if (part === master) continue
     const exception = new ICAL.Event(part)
-    if (
-      matches(unix(exception.startDate, exception), unix(exception.endDate, exception), exception)
-    )
-      return true
+    if (matches(unix(exception.startDate, exception), endUnix(exception), exception)) return true
   }
+  const elapsed = elapsedSeconds(event)
   const iter = event.iterator()
   for (let i = 0; i < 20000; i++) {
     const date = iter.next()
     if (!date || unix(date, event) >= end) return false
     const occ = event.getOccurrenceDetails(date)
-    if (matches(unix(occ.startDate, occ.item), unix(occ.endDate, occ.item), occ.item)) return true
+    const from = unix(occ.startDate, occ.item)
+    const duration = occ.item === event ? elapsed : elapsedSeconds(occ.item)
+    const to = duration === null ? unix(occ.endDate, occ.item) : from + duration
+    if (matches(from, to, occ.item)) return true
   }
   throw new ApiError(507, 'limit', 'Recurrence limit exceeded')
 }
