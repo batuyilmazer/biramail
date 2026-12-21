@@ -41,7 +41,8 @@ const fields = {
   name: z.string().trim().min(1).max(200),
   from: z.string().trim().min(3).max(320),
   reply_to: z.union([z.string().max(320), z.array(z.string().max(320)).max(5)]).optional(),
-  subject: z.string().trim().min(1).max(500).optional(),
+  /** null: the stored template's subject. */
+  subject: z.string().trim().min(1).max(500).nullable().optional(),
   preview_text: z.string().trim().max(300).nullable().optional(),
   markdown: z.string().min(1).max(200_000).optional(),
   html: z.string().min(1).max(500_000).optional(),
@@ -159,6 +160,22 @@ export class BroadcastService {
       .where(and(eq(broadcasts.appId, app.id), eq(broadcasts.id, id)))
     if (!b) throw notFound('Broadcast')
     return b
+  }
+
+  /** How many people would get the broadcast if it started now, and today's room for it. */
+  async audience(app: App, id: string): Promise<{ count: number; daily_share: number }> {
+    const b = await this.get(app, id)
+    const { audiences } = this.deps
+    const segment = b.segmentId ? await audiences.getSegment(app, b.segmentId) : undefined
+    const topic = b.topicId ? await audiences.getTopic(app, b.topicId) : undefined
+    const [row] = await this.db
+      .select({ n: count() })
+      .from(contacts)
+      .where(audiences.audienceWhere(app, { segment, topic, onlySubscribed: true }))
+    return {
+      count: row?.n ?? 0,
+      daily_share: Math.floor((app.dailySendLimit * app.broadcastShare) / 100),
+    }
   }
 
   async stats(b: Broadcast): Promise<BroadcastStats> {

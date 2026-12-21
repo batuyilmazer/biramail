@@ -38,7 +38,7 @@ describe('admin panel', () => {
     execFileSync(process.execPath, ['--check', file])
     // Raw message downloads must use the role-aware BASE prefix so guest sessions work too.
     expect(PANEL_JS).not.toContain("'/admin/apps/'")
-    expect(PANEL_JS).toContain("BASE + '/apps/'")
+    expect(PANEL_JS).toContain('fetch(BASE + path')
   })
 
   it('serves the mail preview frame with its own CSP', async () => {

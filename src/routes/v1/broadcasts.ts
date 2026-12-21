@@ -44,6 +44,9 @@ export function v1BroadcastRoutes(service: BroadcastService) {
       await service.delete(c.get('app'), c.req.param('id'))
       return c.body(null, 204)
     })
+    .get('/:id/audience', async (c) =>
+      c.json(await service.audience(c.get('app'), c.req.param('id'))),
+    )
     .post('/:id/preview', async (c) => {
       const body = await parseBody(c, PreviewBody)
       return c.json(await service.preview(c.get('app'), c.req.param('id'), body.email))
