@@ -4,6 +4,7 @@ import { featurePatchSchema } from '../lib/features.js'
 import { publicUrlSchema } from '../lib/safe-http.js'
 import { createPassSchema, updatePassSchema } from '../services/passes.js'
 import { setupInputSchema } from '../services/setup.js'
+import { WarmupPatch } from '../services/warmup.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
 
 /** Who is connected: the admin, a guest (pass holder), one app (its API key) or one mailbox. */
@@ -260,6 +261,21 @@ function managerTools(scope: 'admin' | 'guest') {
         input: appId,
         run: (a, call) => call('POST', `/apps/${a.app_id}/resume`),
       }),
+      get_warmup: define({
+        description:
+          "IP warm-up: settings, today's budget, real vs seed mail, inbox/spam placement of the " +
+          'last days and paused receivers.',
+        input: z.object({}),
+        readOnly: true,
+        run: (_a, call) => call('GET', '/warmup'),
+      }),
+      update_warmup: define({
+        description:
+          'Change IP warm-up settings: start_date, schedule ("1:50,2:100,..."), seeding_enabled, ' +
+          'volume_mode/volume_value, per_seed_cap, taper_enabled.',
+        input: WarmupPatch,
+        run: (a, call) => call('PATCH', '/warmup', a),
+      }),
       list_passes: define({
         description: 'List developer invites (passes) with their guests and app counts.',
         input: z.object({}),
@@ -283,7 +299,33 @@ function managerTools(scope: 'admin' | 'guest') {
       }),
     })
   }
+  // Everything an app key can manage, per app (decision A2: but never the mail itself).
+  const skip = new Set([...NOT_FOR_MANAGERS, ...Object.keys(mailTools())])
+  for (const [name, def] of Object.entries(appTools())) {
+    if (name in tools || skip.has(name)) continue
+    tools[name] = forApp(def)
+  }
   return tools
+}
+
+/** App tools a manager gets per app; mail tools stay out (decision A2). */
+const NOT_FOR_MANAGERS = new Set([
+  'get_app',
+  'send_email',
+  'get_email',
+  'list_emails',
+  'send_magic_link',
+  'verify_magic_link',
+])
+/** An app tool for managers: takes app_id and calls that app's tenant routes. */
+function forApp(def: ToolDef<z.ZodObject>): ToolDef<z.ZodObject> {
+  return {
+    ...def,
+    description: `${def.description} (per app)`,
+    input: appId.extend(def.input.shape),
+    run: ({ app_id, ...rest }, call) =>
+      def.run(rest, (method, path, body) => call(method, `/apps/${app_id}/v1${path}`, body)),
+  }
 }
 
 const TEXT_TYPES = /^(text\/|application\/(json|xml|csv|x-yaml|yaml)\b)/i
@@ -749,6 +791,42 @@ function appTools() {
       description: 'Claim <local_part>@<base domain> as a send address (needs base domain access).',
       input: z.object({ local_part: z.string().max(64) }),
       run: (a, call) => call('POST', '/addresses', a),
+    }),
+    release_address: define({
+      description: 'Give a claimed @base-domain send address back.',
+      input: z.object({ address_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/addresses/${a.address_id}`),
+    }),
+    delete_domain: define({
+      description: 'Remove an own domain (its mailboxes stop receiving there).',
+      input: z.object({ domain_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/domains/${a.domain_id}`),
+    }),
+    list_invites: define({
+      description: 'Invite codes for opening mailboxes, with their uses.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/invites'),
+    }),
+    revoke_invite: define({
+      description: 'Revoke an invite code.',
+      input: z.object({ invite_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/invites/${a.invite_id}`),
+    }),
+    delete_template: define({
+      description: 'Delete a stored template.',
+      input: z.object({ name: z.string().min(1).max(100) }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/templates/${encodeURIComponent(a.name)}`),
+    }),
+    get_vacation: define({
+      description: "A mailbox's auto-reply (vacation) setting.",
+      input: z.object({ account_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/accounts/${a.account_id}/vacation`),
     }),
     ...audienceTools(),
   }

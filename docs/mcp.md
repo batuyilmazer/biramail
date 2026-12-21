@@ -9,7 +9,7 @@ service's own HTTP API with the caller's credentials.
 
 | Credential | Scope | Example tools |
 | --- | --- | --- |
-| `ADMIN_TOKEN` | operator | `setup_app`, `list_apps`, `update_app`, keys, domains, addresses, webhooks, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass` |
+| `ADMIN_TOKEN` | operator | `setup_app`, `list_apps`, `update_app`, keys, domains, addresses, webhooks, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `get_warmup`, `update_warmup`, and every app-key management tool per app (see below) |
 | `bmg_...` guest key (made on the console's MCP page) | guest | the operator's app tools, limited to the guest's own apps and pass limits, `my_pass` |
 | `bm_...` app API key | one app | `send_email`, `get_email`, `list_templates`, `save_template`, accounts, mail (see below), domains, webhooks, magic links, invite codes, addresses, contacts, topics, segments, broadcasts (`create_broadcast`, `preview_broadcast`, `send_test_broadcast`, `send_broadcast`) |
 | `bmo_...` OAuth access token | what the user granted | same as the identity behind it; a mailbox grant gets only that mailbox's mail tools |
@@ -20,6 +20,11 @@ mailbox, full-text search with `q`, cursor paging), `get_message`, `get_thread`,
 `delete_message`, `reply_message` and `forward_message` (`mode: draft` only saves to Drafts),
 `create_draft` and `send_draft`. The operator and guest connections have no mail tools: reading
 mail needs an app key, a one-app grant or a mailbox grant.
+
+Operator and guest connections also get the app-key management tools with an extra `app_id`:
+account settings and forwarding (`update_account`), deletes (`delete_account`, `delete_webhook`,
+`delete_domain`, `release_address`), templates, contacts, topics, segments, broadcasts and invite
+codes. Sending mail and reading mailboxes are left out on purpose.
 
 ### Mailbox grants (AI assistants)
 
