@@ -163,6 +163,13 @@ function managerTools(scope: 'admin' | 'guest') {
         domain: z.string().max(253).optional(),
         display_name: z.string().max(200).optional(),
         password: z.string().min(12).max(128).optional(),
+        kind: z
+          .enum(['person', 'agent'])
+          .optional()
+          .describe(
+            'agent: a mailbox for an AI agent (e.g. support@), worked with the mail tools; ' +
+              'no password, no IMAP login. Subscribe to email.received with a webhook to react.',
+          ),
       }),
       run: ({ app_id, ...body }, call) => call('POST', tenant(app_id, '/accounts'), body),
     }),
@@ -714,12 +721,21 @@ function appTools() {
       run: (_a, call) => call('GET', '/accounts?limit=200'),
     }),
     create_account: define({
-      description: 'Open a mailbox. Without a password one is generated and returned once.',
+      description:
+        'Open a mailbox (or an AI agent mailbox with kind: agent). Without a password one is ' +
+        'generated and returned once.',
       input: z.object({
         local_part: z.string().max(64),
         domain: z.string().max(253).optional(),
         display_name: z.string().max(200).optional(),
         password: z.string().min(12).max(128).optional(),
+        kind: z
+          .enum(['person', 'agent'])
+          .optional()
+          .describe(
+            'agent: a mailbox for an AI agent (e.g. support@), worked with the mail tools; ' +
+              'no password, no IMAP login. Subscribe to email.received with a webhook to react.',
+          ),
       }),
       run: (a, call) => call('POST', '/accounts', a),
     }),

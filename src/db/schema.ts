@@ -140,6 +140,11 @@ export const mailAccounts = pgTable(
     /** Full address, lowercase. Globally unique. */
     address: text('address').notNull().unique(),
     displayName: text('display_name'),
+    /**
+     * `person`, or `agent`: a mailbox an AI works in through the API/MCP. Agents have no
+     * password (IMAP, JMAP and SMTP logins are refused).
+     */
+    kind: text('kind').notNull().default('person'),
     /** scrypt hash (see `lib/password.ts`). Used for IMAP/JMAP/SMTP login later. */
     passwordHash: text('password_hash').notNull(),
     /** External addresses that get a copy of every accepted, non-junk message (forwarding). */
