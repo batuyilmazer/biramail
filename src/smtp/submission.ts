@@ -88,6 +88,13 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
     socketTimeout: 120_000,
 
     onConnect(session: SMTPServerSession, callback) {
+      if (opts.authenticator.guard?.blocked(session.remoteAddress)) {
+        opts.logger.info('submission connection refused', {
+          remote_ip: session.remoteAddress,
+          reason: 'too many failed logins',
+        })
+        return callback(smtpError(421, '4.7.0 Too many failed logins, try again later'))
+      }
       if (!limiter) return callback()
       const res = limiter.connect(session.remoteAddress)
       if (!res.ok) {
@@ -109,7 +116,7 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
       const username = auth.username ?? ''
       const password = auth.password ?? ''
       opts.authenticator
-        .verify(username, password)
+        .verify(username, password, session.remoteAddress)
         .then((res) => {
           if (!res.ok) {
             opts.logger.warn('submission auth failed', {
@@ -117,7 +124,7 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
               username: username.slice(0, 200),
               reason: res.reason,
             })
-            if (res.reason === 'locked') {
+            if (res.reason === 'locked' || res.reason === 'blocked') {
               return callback(smtpError(454, '4.7.0 Too many failed logins, try again later'))
             }
             if (res.reason === 'suspended') {

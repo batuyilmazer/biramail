@@ -106,6 +106,8 @@ export interface AppDeps {
   listen?: Listen
   /** DNS lookups for custom domain verification (tests replace it). */
   resolver?: DomainResolver
+  /** Mailbox logins; index.ts shares one with SMTP, IMAP and POP3 so failures add up. */
+  mailboxAuth?: AccountAuthenticator
   /** Rspamd scan of outgoing mail. */
   outboundScan?: OutboundScanOptions
   /** MCP OAuth state (tests replace the CIMD fetcher through it). */
@@ -133,6 +135,7 @@ export function createApp({
   blobs,
   listen,
   resolver,
+  mailboxAuth = new AccountAuthenticator(db),
   outboundScan,
   oauthService,
   jobs,
@@ -291,7 +294,7 @@ export function createApp({
       passes,
       apps,
       logger,
-      mailboxAuth: new AccountAuthenticator(db),
+      mailboxAuth,
       mailboxesOf: async (appIds) =>
         appIds.length
           ? db
@@ -499,8 +502,7 @@ export function createApp({
   app.route('/v1/catch-all', catchAllRoutes)
   app.route('/v1/warmup', v1WarmupRoutes(warmup, config.BASE_DOMAIN_APP))
 
-  const auth = new AccountAuthenticator(db)
-  mountDav(app, db, auth, accounts)
+  mountDav(app, db, mailboxAuth, accounts)
   const jmap = jmapRoutes(
     {
       db,
@@ -511,7 +513,7 @@ export function createApp({
       listen,
       maxMessageBytes: config.MAX_MESSAGE_BYTES,
     },
-    auth,
+    mailboxAuth,
   )
   // JMAP service discovery (RFC 8620 section 2.2). Answered directly instead of with a
   // redirect: browsers refuse to follow a redirect on a CORS preflight, and web clients

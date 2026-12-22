@@ -442,6 +442,13 @@ kabul edilir. Hesap yalnızca kendi adresiyle gönderebilir (MAIL FROM ve From b
 API'si ile aynı kuyruğa girer: DKIM, limitler, spam taraması ve engel listesi aynen geçerlidir.
 Sent kopyasını istemci kendisi IMAP ile kaydeder. 10 hatalı şifreden sonra adres 15 dakika kilitlenir.
 
+**Şifre tahmini koruması:** bir IPv4 adresi ya da IPv6 /64, `LOGIN_FAILURE_WINDOW_HOURS` (24) saat içinde
+`LOGIN_MAX_FAILURES_PER_IP` (10) farklı hatalı giriş denerse engellenir; hangi adresleri denediği fark etmez
+ve SMTP, IMAP, POP3, JMAP, DAV ile OAuth posta kutusu girişi birlikte sayılır. Engelli istemci SMTP, IMAP ve
+POP3'te bağlanırken reddedilir, HTTP'de `429` alır. Aynı yanlış şifrenin tekrarı bir kez sayılır. Doğru giriş
+yalnızca o adresin hatalarını siler. Özel ağ adresleri (proxy, Docker ağ geçidi) engellenmez. Sayaçlar
+bellektedir, yeniden başlatma sıfırlar. `0` kapatır.
+
 ### Şikâyetler (FBL)
 
 Microsoft JMRP, Yahoo CFL gibi döngülerin gönderdiği ARF raporları (RFC 5965) iki yoldan işlenir:

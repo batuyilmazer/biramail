@@ -372,15 +372,17 @@ export function consoleOAuthRoutes(deps: {
       if (form.kind === 'mailbox') {
         const address = typeof form.address === 'string' ? form.address : ''
         const password = typeof form.password === 'string' ? form.password : ''
-        const auth = await deps.mailboxAuth.verify(address, password)
+        const auth = await deps.mailboxAuth.verify(address, password, clientIp(c))
         if (!auth.ok) {
           return errorPage(
             c,
             auth.reason === 'locked'
               ? t('Too many wrong passwords. Try again in 15 minutes.')
-              : auth.reason === 'suspended'
-                ? t('This mailbox cannot be connected.')
-                : t('Wrong address or password.'),
+              : auth.reason === 'blocked'
+                ? t('Too many wrong passwords from your network. Try again later.')
+                : auth.reason === 'suspended'
+                  ? t('This mailbox cannot be connected.')
+                  : t('Wrong address or password.'),
           )
         }
         const code = await deps.oauth.createCode({

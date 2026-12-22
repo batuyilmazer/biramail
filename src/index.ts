@@ -18,6 +18,7 @@ import { setBaseDomain } from './lib/base-domain.js'
 import { setBrandName } from './lib/brand.js'
 import { DMARC_REPORT_LOCAL_PART, TLS_REPORT_LOCAL_PART } from './lib/local-part.js'
 import { createLogger } from './lib/logger.js'
+import { LoginGuard } from './lib/login-guard.js'
 import { serverErrorHandler } from './lib/net-errors.js'
 import { setAllowPrivateTargets } from './lib/safe-http.js'
 import { TlsFiles, waitForFiles } from './lib/tls-files.js'
@@ -125,6 +126,23 @@ const blocklists =
         logger,
       )
     : null
+// One authenticator for every protocol, so wrong passwords count together.
+const mailboxAuth = new AccountAuthenticator(
+  db,
+  Date.now,
+  config.LOGIN_MAX_FAILURES_PER_IP > 0
+    ? new LoginGuard({
+        maxFailures: config.LOGIN_MAX_FAILURES_PER_IP,
+        windowMs: config.LOGIN_FAILURE_WINDOW_HOURS * 3600_000,
+        onBlock: (ip) =>
+          logger.warn('login blocked for client', {
+            remote_ip: ip,
+            failures: config.LOGIN_MAX_FAILURES_PER_IP,
+            window_hours: config.LOGIN_FAILURE_WINDOW_HOURS,
+          }),
+      })
+    : undefined,
+)
 const server = serve(
   {
     fetch: createApp({
@@ -133,6 +151,7 @@ const server = serve(
       logger,
       blobs,
       listen,
+      mailboxAuth,
       outboundScan,
       jobs,
       warmup,
@@ -209,7 +228,6 @@ smtp?.listen(config.SMTP_INBOUND_PORT, () =>
 
 // Message submission for mail clients (587 STARTTLS, 465 implicit TLS).
 const submissionTls = tlsFiles?.material
-const submissionAuth = new AccountAuthenticator(db)
 const submissionQueue = new OutboundQueue(db, blobs, outboundScan)
 const submissionServers = (
   [
@@ -224,7 +242,7 @@ const submissionServers = (
       maxMessageBytes: config.MAX_MESSAGE_BYTES,
       tls: submissionTls,
       secure,
-      authenticator: submissionAuth,
+      authenticator: mailboxAuth,
       queue: submissionQueue,
       logger,
       ipLimits: {
@@ -252,7 +270,7 @@ const imapServers = (
     const server = createImapServer({
       hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
       store: imapStore,
-      authenticator: submissionAuth,
+      authenticator: mailboxAuth,
       push: imapPush,
       logger,
       tls: submissionTls,
@@ -284,7 +302,7 @@ const pop3Servers = (
     const server = createPop3Server({
       hostname: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
       store: imapStore,
-      authenticator: submissionAuth,
+      authenticator: mailboxAuth,
       logger,
       tls: submissionTls,
       secure,

@@ -3,6 +3,7 @@ import type { Db } from '../db/client.js'
 import { type App, apps, type MailAccount, mailAccounts } from '../db/schema.js'
 import { sha256Hex } from '../lib/crypto.js'
 import { hasFeature } from '../lib/features.js'
+import type { LoginGuard } from '../lib/login-guard.js'
 import { verifyPassword } from '../lib/password.js'
 
 /** Successful logins are remembered briefly: scrypt costs ~50 ms and clients send credentials on every call. */
@@ -17,7 +18,7 @@ const DUMMY_HASH =
 
 export type AuthResult =
   | { ok: true; account: MailAccount; app: App }
-  | { ok: false; reason: 'invalid' | 'locked' | 'suspended' }
+  | { ok: false; reason: 'invalid' | 'locked' | 'suspended' | 'blocked' }
 
 /** HTTP Basic authentication of a mail account by its address and password. */
 export class AccountAuthenticator {
@@ -27,21 +28,24 @@ export class AccountAuthenticator {
   constructor(
     private readonly db: Db,
     private readonly now: () => number = Date.now,
+    /** Blocks clients that guess passwords; checked when callers pass the client's IP. */
+    readonly guard?: LoginGuard,
   ) {}
 
-  async authenticate(header: string | undefined): Promise<AuthResult> {
+  async authenticate(header: string | undefined, ip?: string): Promise<AuthResult> {
     const creds = parseBasic(header)
     if (!creds) return { ok: false, reason: 'invalid' }
-    return this.verify(creds.username, creds.password)
+    return this.verify(creds.username, creds.password, ip)
   }
 
   /** Checks an address and password (also used by SMTP submission and IMAP). */
-  async verify(username: string, password: string): Promise<AuthResult> {
+  async verify(username: string, password: string, ip?: string): Promise<AuthResult> {
     const creds = { username, password }
     const address = creds.username.trim().toLowerCase()
+    if (this.guard?.blocked(ip)) return { ok: false, reason: 'blocked' }
     const t = this.now()
-    const recent = (this.failures.get(address) ?? []).filter((x) => t - x < FAILURE_WINDOW_MS)
-    if (recent.length >= MAX_FAILURES) return { ok: false, reason: 'locked' }
+    if (this.recentFailures(address, t).length >= MAX_FAILURES)
+      return { ok: false, reason: 'locked' }
 
     const [row] = await this.db
       .select({ account: mailAccounts, app: apps })
@@ -69,12 +73,14 @@ export class AccountAuthenticator {
       }
     }
     if (!row || !valid || row.account.kind === 'agent') {
-      recent.push(t)
-      this.failures.set(address, recent)
+      this.guard?.fail(ip, address, key)
+      // Read again: other attempts may have failed while this password was being checked.
+      this.failures.set(address, [...this.recentFailures(address, t), t])
       if (this.failures.size > CACHE_MAX) this.failures.clear()
       return { ok: false, reason: 'invalid' }
     }
     this.failures.delete(address)
+    this.guard?.succeed(ip, address)
     // Logins of an app without mailbox access are refused like a suspended app.
     if (
       row.app.status !== 'active' ||
@@ -84,6 +90,10 @@ export class AccountAuthenticator {
       return { ok: false, reason: 'suspended' }
     }
     return { ok: true, account: row.account, app: row.app }
+  }
+
+  private recentFailures(address: string, t: number): number[] {
+    return (this.failures.get(address) ?? []).filter((x) => t - x < FAILURE_WINDOW_MS)
   }
 }
 

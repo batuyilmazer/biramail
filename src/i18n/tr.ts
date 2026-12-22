@@ -501,6 +501,8 @@ export const TR: Record<string, string> = {
   'Only this mailbox:': 'Yalnız bu kutu:',
   'Selecting one app allows sending mail. Selecting one mailbox lets you choose whether to allow sending. Full access includes no mail tools.':
     'Tek bir uygulama seçersen mail gönderimine izin verirsin. Tek bir posta kutusu seçersen gönderim iznini sen belirlersin. Tam erişim mail araçlarını içermez.',
+  'Too many wrong passwords from your network. Try again later.':
+    'Ağından çok fazla yanlış şifre denendi. Daha sonra tekrar dene.',
   'Too many wrong passwords. Try again in 15 minutes.':
     'Çok fazla yanlış şifre. 15 dakika sonra tekrar dene.',
   'This mailbox cannot be connected.': 'Bu kutu bağlanamıyor.',

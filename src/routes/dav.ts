@@ -22,6 +22,7 @@ import {
   write,
 } from '../services/dav.js'
 import type { AppEnv } from '../types.js'
+import { clientIp } from './console.js'
 
 const D = 'DAV:',
   C = 'urn:ietf:params:xml:ns:caldav',
@@ -281,9 +282,9 @@ export function mountDav(
   for (const service of ['caldav', 'carddav'])
     app.all('/.well-known/' + service, (c) => c.redirect('/dav/', 307))
   app.all('/dav/*', limit, async (c) => {
-    const result = await auth.authenticate(c.req.header('authorization'))
+    const result = await auth.authenticate(c.req.header('authorization'), clientIp(c))
     if (!result.ok)
-      return c.body(null, result.reason === 'locked' ? 429 : 401, {
+      return c.body(null, result.reason === 'locked' || result.reason === 'blocked' ? 429 : 401, {
         'WWW-Authenticate': 'Basic realm="DAV", charset="UTF-8"',
       })
     const { account, app: tenant } = result
