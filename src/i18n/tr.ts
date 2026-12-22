@@ -1285,4 +1285,20 @@ export const TR: Record<string, string> = {
   'A receipt or order confirmation with line items and a total':
     'Kalemleri ve toplamıyla fiş ya da sipariş onayı',
   Schedule: 'Zamanla',
+  'Copy it now: this page will not show it again.':
+    'Şimdi kopyala: bu sayfa anahtarı bir daha göstermez.',
+  'An AI assistant created this API key for you. It opens once.':
+    'Bu API anahtarını bir AI asistanı senin için oluşturdu. Yalnızca bir kez açılır.',
+  'Show the key': 'Anahtarı göster',
+  'Open the console': 'Konsolu aç',
+  'The link is invalid, expired or already used.':
+    'Link geçersiz, süresi dolmuş ya da daha önce kullanılmış.',
+  '{domain} already has its own DNS record (for example a website), so mail to it will not reach the app until you add MX and SPF for it, or send from a claimed @{base} address.':
+    '{domain} adının zaten kendi DNS kaydı var (örneğin bir web sitesi). Bu yüzden bu ada MX ve SPF eklemeden ya da @{base} adresi alıp oradan göndermeden gelen mailler uygulamaya ulaşmaz.',
+  'Mail to this domain does not reach the app yet':
+    'Bu alan adına gelen mail henüz uygulamaya ulaşmıyor',
+  '{domain} has its own DNS record (for example a website), so the wildcard MX/SPF does not cover it. Sending works, but replies and bounces do not reach the app. Add MX {mx} and TXT "v=spf1 mx ~all" for {domain}, or send from a claimed @{base} address.':
+    '{domain} adının kendi DNS kaydı var (örneğin bir web sitesi), bu yüzden joker MX/SPF kaydı onu kapsamıyor. Gönderim çalışır ama cevaplar ve geri dönen mailler uygulamaya ulaşmaz. {domain} için MX {mx} ve TXT "v=spf1 mx ~all" ekle ya da @{base} adresi alıp oradan gönder.',
+  'No MX record points to this server yet. Publish the wildcard records below.':
+    'Henüz bu sunucuyu gösteren bir MX kaydı yok. Aşağıdaki joker kayıtları yayınla.',
 }

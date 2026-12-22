@@ -49,11 +49,14 @@ describe('MCP server', () => {
     expect(out.isError).toBeFalsy()
     const setup = out.structuredContent as {
       app: { id: string; mail_domain: string }
-      api_key: { key: string }
+      api_key: { key?: string; reveal_url: string }
       guide: { env: string }
     }
     expect(setup.app.mail_domain).toBe(`shop.${BASE}`)
-    expect(setup.guide.env).toContain(setup.api_key.key)
+    // The key reaches the person by a one-time console link, not the chat.
+    expect(setup.api_key.key).toBeUndefined()
+    expect(setup.api_key.reveal_url).toContain('/console/reveal/')
+    expect(setup.guide.env).toContain('BIRAMAIL_API_KEY=BIRAMAIL_KEY_FROM_LINK')
 
     const list = await call(client, 'list_apps')
     expect(list.structuredContent?.apps).toHaveLength(1)

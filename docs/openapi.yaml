@@ -2677,6 +2677,47 @@ paths:
                   presets:
                     { type: object, additionalProperties: { type: array, items: { type: string } } }
                   api_keys: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+  /admin/apps/{id}/dns:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: adminAppDns
+      tags: [Admin]
+      summary: DNS records of an app's mail domain, with a live check
+      description: >-
+        `live` reads public DNS for a `<slug>.<base>` domain. A wildcard does not cover a name
+        with its own A, AAAA or CNAME record; `live.warning` then says which records to add.
+      security:
+        - adminToken: []
+      responses:
+        "200":
+          description: Records.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  records:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        type: { type: string }
+                        name: { type: string }
+                        value: { type: string }
+                        priority: { type: integer }
+                  wildcard: { type: array, items: { type: object } }
+                  live:
+                    oneOf:
+                      - type: "null"
+                      - type: object
+                        properties:
+                          mx: { type: array, items: { type: string } }
+                          receives: { type: boolean, description: "An MX points to this server." }
+                          spf: { type: boolean }
+                          own_records:
+                            { type: boolean, description: "The name has its own A/AAAA/CNAME." }
+                          warning: { type: [string, "null"] }
 
 components:
   securitySchemes:

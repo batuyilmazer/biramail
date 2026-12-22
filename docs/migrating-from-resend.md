@@ -96,7 +96,8 @@ the same:
    [Quickstart](quickstart.md#1-create-an-app-and-an-api-key).
 2. **Choose the sending domain.**
    - Fastest: send from the app's own domain (`@shop.example.com`). It works right away with no
-     DNS changes on your side.
+     DNS changes on your side, unless that name already has its own DNS record (see
+     [the exception](quickstart.md#when-the-wildcard-does-not-cover-your-app)).
    - Your own domain: `POST /v1/domains { "domain": "yourbrand.com" }` returns the records to
      publish (verification TXT, MX, SPF, DKIM, DMARC). Publish them, then call
      `POST /v1/domains/:id/verify`. Remove Resend's records (its DKIM key and the `send`

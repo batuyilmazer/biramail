@@ -63,7 +63,7 @@ import { BaseAddressService } from './services/base-addresses.js'
 import { BroadcastService } from './services/broadcasts.js'
 import { CatchAllService } from './services/catch-all.js'
 import { ContactService } from './services/contacts.js'
-import { type DomainResolver, DomainService } from './services/domains.js'
+import { type DomainResolver, DomainService, systemResolver } from './services/domains.js'
 import { EmailService } from './services/emails.js'
 import { InviteService } from './services/invites.js'
 import { MagicLinkService } from './services/magic-links.js'
@@ -73,6 +73,7 @@ import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
 import { PassService } from './services/passes.js'
 import { ReportService } from './services/reports.js'
+import { SecretReveals } from './services/secret-reveals.js'
 import { SetupService } from './services/setup.js'
 import { SubscriptionService } from './services/subscriptions.js'
 import { TemplateService } from './services/templates.js'
@@ -149,6 +150,7 @@ export function createApp({
     createHmac('sha256', config.ADMIN_TOKEN).update('unsubscribe').digest('hex'),
   )
   const publicApiUrl = config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`
+  const reveals = new SecretReveals()
   const trackingTokens = new TrackingTokens(
     createHmac('sha256', config.ADMIN_TOKEN).update('tracking').digest('hex'),
   )
@@ -308,6 +310,7 @@ export function createApp({
   app.route(
     '/mcp',
     mcpRoutes({
+      reveals,
       adminToken: config.ADMIN_TOKEN,
       apps,
       passTokens,
@@ -351,6 +354,7 @@ export function createApp({
       passTokens,
       oauth,
       mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      resolver,
       tenant: [
         ['/accounts', accountRoutes],
         ['/accounts', messageRoutes],
@@ -372,6 +376,7 @@ export function createApp({
   app.route(
     '/console',
     consoleRoutes({
+      reveals,
       adminToken: config.ADMIN_TOKEN,
       adminSessions,
       guestSessions,
@@ -383,7 +388,12 @@ export function createApp({
   app.use('/admin/*', adminAuth(config.ADMIN_TOKEN, adminSessions))
   app.route(
     '/admin/apps',
-    adminAppRoutes(apps, db, config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN),
+    adminAppRoutes(
+      apps,
+      db,
+      config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      resolver ?? systemResolver,
+    ),
   )
 
   // The admin acts as one app on its accounts, mail, domains and webhooks, through the same
@@ -407,7 +417,13 @@ export function createApp({
   app.route('/admin/apps/:appId/v1/broadcasts', broadcastRoutes)
   app.route('/admin/apps/:appId/v1/invites', inviteRoutes)
 
-  app.route('/admin/setup', adminSetupRoutes(setup, apps, baseAddresses))
+  app.route(
+    '/admin/setup',
+    adminSetupRoutes(setup, apps, baseAddresses, {
+      mxHost: config.SMTP_HOSTNAME ?? config.MAIL_BASE_DOMAIN,
+      resolver: resolver ?? systemResolver,
+    }),
+  )
   app.route('/admin/passes', adminPassRoutes(passes))
   app.get('/admin/oauth/grants', async (c) =>
     c.json({ grants: (await oauth.listGrants({ role: 'admin' })).map(serializeGrant) }),
