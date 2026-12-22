@@ -19,7 +19,15 @@ updates:
     directory: /
     target-branch: dev
     schedule: { interval: weekly }
+    # Major versions of the database and runtimes need a planned upgrade (data migration).
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: /install
     target-branch: dev
     schedule: { interval: weekly }
+    # Major versions of the database and runtimes need a planned upgrade (data migration).
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
