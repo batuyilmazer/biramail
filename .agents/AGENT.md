@@ -1,5 +1,5 @@
 ## Stack
-- Mail servisi (bu repo): Node 22, TypeScript, Hono, PostgreSQL (Drizzle), kendi SMTP/IMAP/JMAP motoru
+- Mail servisi (bu repo): Node 26, TypeScript, Hono, PostgreSQL (Drizzle), kendi SMTP/IMAP/JMAP motoru
 - Stalwart ve Resend'in yerini alır; ikisine de bağlanmaz
 - Masaüstü uygulaması ayrı repo (`birapizza-mail-app`, Tauri), webmail şimdilik Bulwark
 - Genel bakış: `docs/PROJECT.md`

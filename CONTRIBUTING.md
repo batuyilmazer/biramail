@@ -9,7 +9,7 @@ Thanks for helping. Bug reports, fixes, docs and new features are all welcome.
 
 ## Set up
 
-You need Node 22 and PostgreSQL 16.
+You need Node 26 and PostgreSQL 19 (16 still works).
 
 ```sh
 git clone https://github.com/batuyilmazer/biramail.git
