@@ -70,6 +70,24 @@ describe('setup plan', () => {
     expect(app2.has('DATA_ENCRYPTION_KEY')).toBe(false)
   })
 
+  it('pins the PostgreSQL version with its volume and never moves an existing database', () => {
+    const r = resolveAnswers({ domain: 'example.com', proxy: 'none' })
+    const pin = (compose: string) => {
+      const env = parseEnv(compose)
+      return [env.get('POSTGRES_MAJOR'), env.get('POSTGRES_VOLUME')]
+    }
+    const first = buildInstallFiles(r, empty())
+    expect(pin(first.compose)).toEqual(['19', 'pg19'])
+
+    const db = parseEnv(first.db)
+    expect(pin(buildInstallFiles(r, { ...empty(), db }).compose)).toEqual(['16', 'pg'])
+    const compose = new Map([
+      ['POSTGRES_MAJOR', '18'],
+      ['POSTGRES_VOLUME', 'pg18'],
+    ])
+    expect(pin(buildInstallFiles(r, { ...empty(), compose, db }).compose)).toEqual(['18', 'pg18'])
+  })
+
   it('reports every bad answer at once', () => {
     try {
       resolveAnswers({ domain: 'nope', acmeEmail: 'x', proxy: 'nginx' as never })

@@ -47,10 +47,15 @@ services:
     mem_limit: ${APP_MEMORY:-512m}
 
   db:
-    image: postgres:16-alpine
+    # A major version cannot open the data of another one, so .env pins the version together
+    # with its volume; `biramail upgrade-db` moves both. Installs without the pin are on 16.
+    image: postgres:${POSTGRES_MAJOR:-16}-alpine
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     env_file: db.env
+    environment:
+      # Images from 18 on default to another folder.
+      PGDATA: /var/lib/postgresql/data
     volumes:
       - pg:/var/lib/postgresql/data
     healthcheck:
@@ -66,7 +71,11 @@ services:
     image: rspamd/rspamd:4.3
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
-    depends_on: [redis]
+    depends_on:
+      # Rspamd keeps the address it resolved at start, so a new Redis container needs a restart.
+      redis:
+        condition: service_started
+        restart: true
     environment:
       # Spamhaus DQS key (free, https://www.spamhaus.com/free-trial/). Spamhaus refuses
       # public-mirror queries from cloud and shared resolvers, so without the key the
@@ -98,6 +107,15 @@ services:
     image: klutchell/unbound:1.26.3
     restart: unless-stopped
     network_mode: service:rspamd
+    depends_on:
+      # It shares Rspamd's network, which goes away when Rspamd restarts: on its own or after
+      # Redis (Compose does not follow restarts through a second service).
+      rspamd:
+        condition: service_started
+        restart: true
+      redis:
+        condition: service_started
+        restart: true
     configs:
       - source: unbound-local
         target: /etc/unbound/custom.conf.d/biramail.conf
@@ -105,7 +123,7 @@ services:
 
   # Bayes statistics, fuzzy hashes and reputation for Rspamd.
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     command: redis-server --save 300 10 --maxmemory 200mb --maxmemory-policy allkeys-lru
@@ -514,7 +532,7 @@ volumes:
   data:
     name: ${VOLUME_PREFIX:-biramail_}data
   pg:
-    name: ${VOLUME_PREFIX:-biramail_}pg
+    name: ${VOLUME_PREFIX:-biramail_}${POSTGRES_VOLUME:-pg}
   rspamd:
     name: ${VOLUME_PREFIX:-biramail_}rspamd
   redis:

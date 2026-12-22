@@ -5,11 +5,14 @@
 # in the blob mirror with a matching SHA-256. Weekly from cron; alerts via Telegram/ntfy.
 set -eu
 
+DIR=${BIRAMAIL_DIR:-/server/services/biramail}
 BACKUP_DIR=${BACKUP_DIR:-/server/backups/biramail}
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/ntfy.sh"
 
 SNAP=$(find "$BACKUP_DIR/snapshots" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' | sort | tail -1)
+# The dump needs a pg_restore at least as new as the live database.
+PG_MAJOR=$(sed -n 's/^POSTGRES_MAJOR=//p' "$DIR/.env" 2>/dev/null | tail -n 1)
 NAME=biramail-restore-test-$$
 
 fail() {
@@ -26,7 +29,7 @@ trap 'fail "unexpected error on line ${LINENO:-?}"' EXIT
 [ -z "$(find "$SNAP" -maxdepth 0 -mtime +2)" ] || fail "newest snapshot is older than 2 days"
 
 docker run -d --name "$NAME" --network none -e POSTGRES_PASSWORD=restore \
-  -v "$SNAP/db.dump:/db.dump:ro" postgres:16-alpine >/dev/null || fail "could not start postgres"
+  -v "$SNAP/db.dump:/db.dump:ro" "postgres:${PG_MAJOR:-16}-alpine" >/dev/null || fail "could not start postgres"
 i=0
 until docker exec "$NAME" pg_isready -U postgres >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -lt 60 ] || fail "postgres did not start"; sleep 1

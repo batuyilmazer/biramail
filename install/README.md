@@ -33,6 +33,7 @@ curl -fsSL .../install.sh | sudo sh -s -- --domain example.com --yes
 | `biramail doctor` | Checks DNS, reverse DNS, ports, TLS, HTTPS and blocklists, says how to fix each problem |
 | `biramail dns` | DNS records: table, `--format zone` (BIND) or `--json` |
 | `biramail update [--tag T]` | Pulls the app image, refreshes the compose files, restarts; rolls back if unhealthy. `--all` also updates PostgreSQL, Rspamd, Redis and the proxy images |
+| `biramail upgrade-db [--to N]` | Moves the database to a newer PostgreSQL major version (see below) |
 | `biramail backup` | Database, mail store and config into `/opt/biramail/backups/<time>` (keeps 7) |
 | `biramail restore <folder>` | Puts a backup back |
 | `biramail admin-token` | Prints the token for the panel at `https://<api host>/console` |
@@ -55,6 +56,33 @@ curl -fsSL .../install.sh | sudo sh -s -- --domain example.com --yes
 
 Your own compose changes go into `compose.override.yml`; the next `biramail setup` adds it to
 `COMPOSE_FILE`. `update` replaces the shipped compose files and keeps changed ones as `.bak`.
+
+## PostgreSQL major versions
+
+PostgreSQL cannot open the data of another major version, so `.env` pins the version and its
+volume (`POSTGRES_MAJOR`, `POSTGRES_VOLUME`) and `biramail update` never changes them. New installs
+start on 19; installs from before the pin stay on 16 until you move them:
+
+```sh
+biramail update
+biramail backup
+biramail upgrade-db
+```
+
+It stops the service, copies the database into a new volume, compares the row count of every table
+and starts the service on the new version. Sending servers retry mail that arrives meanwhile. If
+anything fails, it goes back to the old version. The old volume is kept; the command prints how to
+delete it.
+
+`biramail update` does not replace the `biramail` command itself. If it has no `upgrade-db` yet:
+
+```sh
+docker run --rm --entrypoint cat ghcr.io/batuyilmazer/biramail:main /app/install/biramail > /tmp/biramail
+sudo install -m 755 /tmp/biramail /usr/local/bin/biramail
+```
+
+After the upgrade, do not go back to a biramail version from before the pin: its compose file would
+start PostgreSQL 16 on the old data.
 
 ## Proxy modes
 

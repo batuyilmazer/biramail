@@ -6,6 +6,8 @@
 #   biramail up | down | restart | status | logs [service]
 #   biramail update [--tag T] [--all]  pull the app image and restart; rolls back if unhealthy
 #                              (--all also pulls PostgreSQL, Rspamd, Redis, ... and restarts them)
+#   biramail upgrade-db [--to N]  move the database to a newer PostgreSQL major version
+#                              (stops the service meanwhile; the old data is kept)
 #   biramail backup            database + mail store + config into <dir>/backups/<time>
 #   biramail restore <path>    put a backup back (stops the app while it runs)
 #   biramail dns [flags]       DNS records (table, --format zone, --json, --cloudflare-token)
@@ -20,6 +22,7 @@ set -eu
 DIR=${BIRAMAIL_DIR:-/opt/biramail}
 DEFAULT_IMAGE=ghcr.io/batuyilmazer/biramail
 DEFAULT_TAG=main
+DEFAULT_POSTGRES_MAJOR=19 # keep in step with src/cli/plan.ts
 
 die() { printf 'biramail: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*" >&2; }
@@ -47,7 +50,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 env_get() { # env_get FILE KEY
   [ -f "$1" ] || return 0
@@ -154,8 +157,20 @@ cmd_update() {
   for f in $TEMPLATES; do [ -f "$DIR/$f" ] && cp -p "$DIR/$f" "$prev/$f"; done
   docker run --rm --user "$(id -u):$(id -g)" -v "$DIR:/install" "$(image_ref)" \
     node dist/cli/index.js templates --dir /install
+  # After upgrade-db, compose files without the version pin would start PostgreSQL 16 on the
+  # old data.
+  if [ -n "$(env_get "$DIR/.env" POSTGRES_MAJOR)" ] && ! grep -q POSTGRES_MAJOR "$DIR/docker-compose.yml"; then
+    wanted=$(image_ref)
+    for f in $TEMPLATES; do [ -f "$prev/$f" ] && cp -p "$prev/$f" "$DIR/$f"; done
+    [ -n "$new_tag" ] && set_env "$DIR/.env" BIRAMAIL_TAG "$old_tag"
+    die "$wanted is too old for this install's PostgreSQL version; nothing changed"
+  fi
+  # A newer Redis rewrites its data in a format the previous one cannot read: keep a copy for
+  # the rollback.
+  compose exec -T redis sh -c 'redis-cli save && cp /data/dump.rdb /data/before-update.rdb' >/dev/null 2>&1 || true
   compose up -d --remove-orphans
   if wait_healthy 180; then
+    compose exec -T redis rm -f /data/before-update.rdb >/dev/null 2>&1 || true
     say "Updated to $(image_ref)."
   else
     say "The new version is not healthy; rolling back."
@@ -165,10 +180,100 @@ cmd_update() {
     elif [ -n "$old_id" ]; then
       docker tag "$old_id" "$(image_ref)"
     fi
+    compose stop redis >/dev/null 2>&1 || true
+    compose run --rm --no-deps -T --entrypoint sh redis -c \
+      '[ ! -f /data/before-update.rdb ] || mv /data/before-update.rdb /data/dump.rdb' >/dev/null 2>&1 || true
     compose up -d --remove-orphans
     wait_healthy 180 && say "Rolled back to the previous image." || say "Rollback is not healthy either: biramail logs app"
     exit 1
   fi
+}
+
+# Exact row count of every table plus sequence positions, to compare two databases.
+DB_SUMMARY="select relname, (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %I.%I', nspname, relname), false, true, '')))[1]::text
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where relkind = 'r' and nspname not in ('pg_catalog', 'information_schema')
+  union all select sequencename, last_value::text from pg_sequences order by 1, 2"
+
+cmd_upgrade_db() {
+  need_install
+  to=$DEFAULT_POSTGRES_MAJOR
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --to) [ $# -ge 2 ] || die "--to needs a version"; to=$2; shift 2 ;;
+      --to=*) to=${1#--to=}; shift ;;
+      *) die "upgrade-db: unknown option $1" ;;
+    esac
+  done
+  case "$to" in ''|*[!0-9]*) die "upgrade-db: --to takes a major version like $DEFAULT_POSTGRES_MAJOR" ;; esac
+  grep -q POSTGRES_MAJOR "$DIR/docker-compose.yml" || die "run 'biramail update' first"
+  compose up -d --wait db >/dev/null 2>&1 || die "the database is not running: biramail logs db"
+  from=$(compose exec -T db sh -c 'cat "$PGDATA/PG_VERSION"' | tr -d '\r')
+  [ -n "$from" ] || die "could not read the current PostgreSQL version"
+  [ "$from" -lt "$to" ] || { say "The database already runs PostgreSQL $from."; return 0; }
+
+  prefix=$(env_get "$DIR/.env" VOLUME_PREFIX)
+  old_volume=$(env_get "$DIR/.env" POSTGRES_VOLUME); old_volume=${old_volume:-pg}
+  new_volume="${prefix:-biramail_}pg$to"
+  # Never write into data this command did not create.
+  docker volume inspect "$new_volume" >/dev/null 2>&1 &&
+    die "volume $new_volume already exists; check what it holds and remove it first (docker volume rm $new_volume)"
+  say "Downloading PostgreSQL $to..."
+  docker pull -q "postgres:$to-alpine" >/dev/null || die "could not pull postgres:$to-alpine; nothing changed"
+
+  tmp="biramail-upgrade-db-$$"
+  switched=""
+  upgrade_failed() {
+    trap - EXIT INT TERM HUP
+    say "$1. Going back to PostgreSQL $from; its data was not changed."
+    docker rm -f "$tmp" >/dev/null 2>&1 || true
+    set_env "$DIR/.env" POSTGRES_MAJOR "$from"
+    set_env "$DIR/.env" POSTGRES_VOLUME "$old_volume"
+    compose up -d || true
+    if [ -n "$switched" ]; then
+      # The service ran on the copy, so it may hold mail that arrived since.
+      say "The PostgreSQL $to copy stays in the volume $new_volume."
+    else
+      docker volume rm "$new_volume" >/dev/null 2>&1 || true
+    fi
+    wait_healthy 180 || say "The service is not healthy: biramail logs"
+    exit 1
+  }
+  trap 'upgrade_failed "Upgrade stopped"' EXIT INT TERM HUP
+
+  say "Stopping the service and copying the database from PostgreSQL $from to $to..."
+  compose stop app
+  # The db service with the new version and an empty volume, next to the running one.
+  (cd "$DIR" && POSTGRES_MAJOR=$to POSTGRES_VOLUME="pg$to" docker compose run -d --no-deps --name "$tmp" db) >/dev/null ||
+    upgrade_failed "Could not start PostgreSQL $to"
+  # Over TCP: the image's first-start server only listens on the socket.
+  waited=0
+  until docker exec "$tmp" pg_isready -q -h 127.0.0.1; do
+    [ "$waited" -lt 120 ] || upgrade_failed "PostgreSQL $to did not start"
+    sleep 1; waited=$((waited + 1))
+  done
+  docker exec "$tmp" sh -c 'set -o pipefail
+    PGPASSWORD=$POSTGRES_PASSWORD pg_dump -h db -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc |
+      pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' ||
+    upgrade_failed "Copying the database failed"
+  before=$(compose exec -T -e Q="$DB_SUMMARY" db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtX -v ON_ERROR_STOP=1 -c "$Q"') ||
+    upgrade_failed "Could not count the old rows"
+  after=$(docker exec -e Q="$DB_SUMMARY" "$tmp" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtX -v ON_ERROR_STOP=1 -c "$Q"') ||
+    upgrade_failed "Could not count the new rows"
+  { [ -n "$before" ] && [ "$before" = "$after" ]; } || upgrade_failed "The copy does not match the original"
+  docker exec "$tmp" sh -c 'vacuumdb -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" --analyze-only' ||
+    upgrade_failed "Analyzing the copy failed"
+  docker stop -t 60 "$tmp" >/dev/null || upgrade_failed "PostgreSQL $to did not stop"
+  docker rm "$tmp" >/dev/null
+
+  set_env "$DIR/.env" POSTGRES_MAJOR "$to"
+  set_env "$DIR/.env" POSTGRES_VOLUME "pg$to"
+  switched=yes
+  compose up -d || upgrade_failed "PostgreSQL $to did not start"
+  wait_healthy 180 || upgrade_failed "The service is not healthy on PostgreSQL $to"
+  trap - EXIT INT TERM HUP
+  say "The database runs PostgreSQL $to ($(printf '%s\n' "$before" | wc -l | tr -d ' ') tables and sequences checked)."
+  say "The old data is still in the volume ${prefix:-biramail_}$old_volume. When all is well: docker volume rm ${prefix:-biramail_}$old_volume"
 }
 
 cmd_backup() {
@@ -219,6 +324,7 @@ case "$cmd" in
   status|ps) need_docker; need_install; compose ps ;;
   logs) need_docker; need_install; eval "compose logs -f --tail=200 $set_args" ;;
   update|upgrade) need_docker; eval "cmd_update $set_args" ;;
+  upgrade-db) need_docker; eval "cmd_upgrade_db $set_args" ;;
   backup) need_docker; cmd_backup ;;
   restore) need_docker; eval "cmd_restore $set_args" ;;
   dns|doctor) need_docker; need_install; eval "cli_in_stack $cmd $set_args" ;;
