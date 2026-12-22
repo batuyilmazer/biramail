@@ -24,8 +24,16 @@ import { ApiError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import { type PassService, passUsable } from '../services/passes.js'
 import type { RevealOwner, SecretReveals } from '../services/secret-reveals.js'
+import { ipKey } from '../smtp/ip-limits.js'
 
 const FAILS_PER_WINDOW = 10
+/**
+ * Clients behind one private address (a Docker gateway, for example) are counted together: a
+ * higher limit there, so one of them does not lock the admin out so easily.
+ */
+const FAILS_PER_WINDOW_SHARED = 100
+const LINKS_PER_WINDOW = 10
+const MAX_CLIENTS = 10_000
 const WINDOW_MS = 15 * 60_000
 
 /** Same client key as the public signup limiter: the last X-Forwarded-For hop (Traefik). */
@@ -37,6 +45,40 @@ export function clientIp(c: Context): string {
 function isHttps(c: Context): boolean {
   return c.req.header('x-forwarded-proto') === 'https' || new URL(c.req.url).protocol === 'https:'
 }
+
+/** Attempts per client (IPv4 address or IPv6 /64) in a fixed window. */
+class ClientWindow {
+  private readonly clients = new Map<string, { n: number; until: number }>()
+
+  constructor(private readonly max: number) {}
+
+  limited(ip: string): boolean {
+    const f = this.clients.get(ipKey(ip))
+    const max = isSharedIp(ip) ? FAILS_PER_WINDOW_SHARED : this.max
+    return !!f && f.until > Date.now() && f.n >= max
+  }
+
+  add(ip: string): void {
+    const key = ipKey(ip)
+    const now = Date.now()
+    const f = this.clients.get(key)
+    const cur = f && f.until > now ? f : { n: 0, until: now + WINDOW_MS }
+    cur.n++
+    this.clients.delete(key)
+    this.clients.set(key, cur)
+    if (this.clients.size > MAX_CLIENTS) {
+      const oldest = this.clients.keys().next().value
+      if (oldest !== undefined) this.clients.delete(oldest)
+    }
+  }
+
+  reset(ip: string): void {
+    this.clients.delete(ipKey(ip))
+  }
+}
+
+const isSharedIp = (ip: string) =>
+  /^(::ffff:)?(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^f[cd]|^::1$/i.test(ip)
 
 export const SECURITY_HEADERS = {
   'content-security-policy':
@@ -78,7 +120,8 @@ export function consoleRoutes(deps: {
   reveals?: SecretReveals
 }) {
   const { adminToken, adminSessions, guestSessions, passes, loginLinks, logger } = deps
-  const failures = new Map<string, { n: number; until: number }>()
+  const failures = new ClientWindow(FAILS_PER_WINDOW)
+  const linkRequests = new ClientWindow(LINKS_PER_WINDOW)
   const html = 'text/html; charset=utf-8'
 
   const page = (c: Context, body: string, type: string, status: 200 | 401 | 429 = 200) =>
@@ -91,22 +134,11 @@ export function consoleRoutes(deps: {
   ) => page(c, loginHtml({ ...opts, next }), html, status)
 
   /** Returns a response when the IP is locked out; otherwise null. */
-  const locked = (c: Context) => {
-    const f = failures.get(clientIp(c))
-    if (f && f.until > Date.now() && f.n >= FAILS_PER_WINDOW) {
-      return loginPage(c, { error: t('Too many failed attempts. Try again in 15 minutes.') }, 429)
-    }
-    return null
+  const locked = (c: Context, window = failures) => {
+    if (!window.limited(clientIp(c))) return null
+    return loginPage(c, { error: t('Too many failed attempts. Try again in 15 minutes.') }, 429)
   }
-  const fail = (c: Context) => {
-    const ip = clientIp(c)
-    const now = Date.now()
-    const f = failures.get(ip)
-    const cur = f && f.until > now ? f : { n: 0, until: now + WINDOW_MS }
-    cur.n++
-    failures.set(ip, cur)
-    if (failures.size > 10_000) failures.clear()
-  }
+  const fail = (c: Context) => failures.add(clientIp(c))
   const cookieOpts = (c: Context, path: string) => ({
     path,
     httpOnly: true,
@@ -166,7 +198,7 @@ export function consoleRoutes(deps: {
           logger.warn('admin login failed', { remote_ip: clientIp(c) })
           return loginPage(c, { error: t('Wrong token.') }, 401, next)
         }
-        failures.delete(clientIp(c))
+        failures.reset(clientIp(c))
         // Path `/`: the page lives under /console, its API under /admin.
         setCookie(c, ADMIN_COOKIE, adminSessions.issue(), cookieOpts(c, '/'))
         logger.info('admin login', { remote_ip: clientIp(c) })
@@ -199,6 +231,9 @@ export function consoleRoutes(deps: {
         }
       })
       .post('/login/email', async (c) => {
+        const lock = locked(c, linkRequests)
+        if (lock) return lock
+        linkRequests.add(clientIp(c))
         const form = await c.req.parseBody()
         const email = Email.safeParse(typeof form.email === 'string' ? form.email.trim() : '')
         if (!email.success) return loginPage(c, { error: t('Enter a valid email address.') }, 401)

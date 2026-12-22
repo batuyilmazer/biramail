@@ -570,14 +570,14 @@ export class ImapSession {
   }
 
   private async verify(tag: string, username: string, password: string) {
-    const res = await this.o.authenticator.verify(username, password)
+    const res = await this.o.authenticator.verify(username, password, this.socket.remoteAddress)
     if (!res.ok) {
       this.o.logger.warn('imap auth failed', {
         username: username.slice(0, 200),
         reason: res.reason,
         remote_ip: this.socket.remoteAddress,
       })
-      if (res.reason === 'locked')
+      if (res.reason === 'locked' || res.reason === 'blocked')
         throw new ImapError('Too many failed logins, try later', 'UNAVAILABLE')
       throw new ImapError('Invalid credentials', 'AUTHENTICATIONFAILED')
     }
