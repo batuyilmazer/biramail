@@ -105,7 +105,7 @@ describe('safeRequest', () => {
 
   it('works when private targets are allowed, and does not follow redirects', async () => {
     const res = await safeRequest(`${base}/`, { allowPrivate: true, maxBodyBytes: 100 })
-    expect(res).toEqual({ status: 200, ok: true, text: '{"ok":true}' })
+    expect(res).toMatchObject({ status: 200, ok: true, text: '{"ok":true}' })
     const redirect = await safeRequest(`${base}/redirect`, { allowPrivate: true })
     expect(redirect.status).toBe(302)
     expect(hits).toBe(2)

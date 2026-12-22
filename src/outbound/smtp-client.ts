@@ -1,6 +1,7 @@
 import { promises as dns } from 'node:dns'
 import { isIP } from 'node:net'
 import SMTPConnection from 'nodemailer/lib/smtp-connection/index.js'
+import { isPrivateAddress } from '../lib/safe-http.js'
 
 export interface DeliveryAttempt {
   host: string
@@ -13,6 +14,8 @@ export interface DeliveryAttempt {
   timeoutMs?: number
   /** Connect to an IPv4 address of `host` only (TLS still uses `host` as the server name). */
   ipv4Only?: boolean
+  /** Refuse to connect to private and reserved addresses. */
+  publicOnly?: boolean
   /**
    * MTA-STS enforce: STARTTLS is required and the certificate must be valid for `host`.
    * Without it TLS is opportunistic and unverified.
@@ -44,20 +47,37 @@ function describe(err: SmtpError): string {
  */
 export async function deliverToHost(a: DeliveryAttempt): Promise<RecipientResult[]> {
   let address = a.host
-  if (a.ipv4Only && !isIP(a.host)) {
-    try {
-      const v4 = await dns.resolve4(a.host)
-      if (!v4[0]) throw new Error('no A record')
-      address = v4[0]
-    } catch (err) {
-      return a.recipients.map((r) => ({
-        address: r,
-        outcome: 'temp' as const,
-        response: `no IPv4 address for ${a.host}: ${(err as Error).message}`,
-      }))
-    }
+  try {
+    address = await addressOf(a)
+  } catch (err) {
+    const response = (err as Error).message
+    return a.recipients.map((r) => ({ address: r, outcome: 'temp' as const, response }))
   }
   return session(a, address)
+}
+
+/**
+ * The address to connect to. Recipients choose their own MX records, so with `publicOnly` a
+ * host on a private address (this server, its Docker network) is refused, and the checked
+ * address is the one that gets connected.
+ */
+async function addressOf(a: DeliveryAttempt): Promise<string> {
+  if (!a.ipv4Only && !a.publicOnly) return a.host
+  let addresses = [a.host]
+  if (!isIP(a.host)) {
+    try {
+      addresses = a.ipv4Only
+        ? await dns.resolve4(a.host)
+        : (await dns.lookup(a.host, { all: true })).map((r) => r.address)
+      if (addresses.length === 0) throw new Error('no A record')
+    } catch (err) {
+      const kind = a.ipv4Only ? 'IPv4 address' : 'address'
+      throw new Error(`no ${kind} for ${a.host}: ${(err as Error).message}`)
+    }
+  }
+  const usable = a.publicOnly ? addresses.filter((ip) => !isPrivateAddress(ip)) : addresses
+  if (!usable[0]) throw new Error(`4.4.4 ${a.host} is on a private or reserved address`)
+  return usable[0]
 }
 
 function session(a: DeliveryAttempt, address: string): Promise<RecipientResult[]> {
