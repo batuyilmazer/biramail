@@ -43,6 +43,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Release PRs that change the SDK bump its version
+        # sdk-publish.yml publishes sdk/ to npm when main gets a version that isn't there yet.
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+          if git diff --quiet FETCH_HEAD HEAD -- sdk/src sdk/README.md; then exit 0; fi
+          old="$(git show FETCH_HEAD:sdk/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).version')"
+          new="$(node -p "require('./sdk/package.json').version")"
+          if [ "$old" = "$new" ]; then
+            echo "::error file=sdk/package.json::The SDK changed but its version is still $new. Bump version in sdk/package.json so the release publishes it to npm."
+            exit 1
+          fi
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
