@@ -43,6 +43,12 @@ const ConfigSchema = z.object({
   SMTP_INBOUND_MAX_CONN_PER_IP: z.coerce.number().int().min(1).max(1000).default(10),
   /** New inbound connections per client per minute. */
   SMTP_INBOUND_CONN_PER_MINUTE: z.coerce.number().int().min(1).max(10000).default(60),
+  /**
+   * Different wrong mailbox passwords one client (IPv4 address or IPv6 /64) may try within the
+   * window, over SMTP, IMAP, POP3, JMAP and DAV together, before it is blocked. 0 disables.
+   */
+  LOGIN_MAX_FAILURES_PER_IP: z.coerce.number().int().min(0).max(1000).default(10),
+  LOGIN_FAILURE_WINDOW_HOURS: z.coerce.number().int().min(1).max(720).default(24),
   /** Rspamd scanner worker, e.g. http://rspamd:11333. Unset: no spam scanning. */
   RSPAMD_URL: z.preprocess((v) => (v === '' ? undefined : v), z.url().optional()),
   RSPAMD_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(15_000),

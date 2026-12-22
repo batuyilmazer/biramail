@@ -262,7 +262,7 @@ export class Pop3Session {
   }
 
   private async login(username: string, password: string) {
-    const res = await this.o.authenticator.verify(username, password)
+    const res = await this.o.authenticator.verify(username, password, this.socket.remoteAddress)
     if (!res.ok) {
       this.o.logger.warn('pop3 auth failed', {
         username: username.slice(0, 200),
@@ -270,7 +270,7 @@ export class Pop3Session {
         remote_ip: this.socket.remoteAddress,
       })
       this.user = null
-      if (res.reason === 'locked') {
+      if (res.reason === 'locked' || res.reason === 'blocked') {
         return this.write('-ERR [SYS/TEMP] Too many failed logins, try later\r\n')
       }
       return this.write('-ERR [AUTH] Invalid credentials\r\n')

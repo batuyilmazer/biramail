@@ -35,6 +35,11 @@ export function createImapServer(o: ImapServerOptions): Server {
       socket.end('* BYE Too many connections\r\n')
       return
     }
+    if (o.authenticator.guard?.blocked(ip)) {
+      o.logger.info('imap connection refused', { remote_ip: ip, reason: 'too many failed logins' })
+      socket.end('* BYE Too many failed logins, try later\r\n')
+      return
+    }
     if (limiter) {
       const res = limiter.connect(ip)
       if (!res.ok) {
