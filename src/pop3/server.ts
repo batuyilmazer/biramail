@@ -32,6 +32,11 @@ export function createPop3Server(o: Pop3ServerOptions): Server {
       socket.end('-ERR [SYS/TEMP] Too many connections\r\n')
       return
     }
+    if (o.authenticator.guard?.blocked(ip)) {
+      o.logger.info('pop3 connection refused', { remote_ip: ip, reason: 'too many failed logins' })
+      socket.end('-ERR [SYS/TEMP] Too many failed logins, try later\r\n')
+      return
+    }
     if (limiter) {
       const res = limiter.connect(ip)
       if (!res.ok) {

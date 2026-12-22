@@ -25,6 +25,7 @@ import type { Logger } from '../lib/logger.js'
 import type { OutboundQueue } from '../outbound/queue.js'
 import type { MessageStore } from '../services/messages.js'
 import type { BlobStore } from '../store/blobs.js'
+import { clientIp } from './console.js'
 
 type JmapEnv = { Variables: { account: MailAccount; app: App } }
 
@@ -78,9 +79,14 @@ export function jmapRoutes(deps: JmapDeps, auth = new AccountAuthenticator(deps.
 
   app.use('*', async (c, next) => {
     if (c.req.method === 'OPTIONS') return next()
-    const result = await auth.authenticate(c.req.header('authorization'))
+    const result = await auth.authenticate(c.req.header('authorization'), clientIp(c))
     if (!result.ok) {
-      const status = result.reason === 'locked' ? 429 : result.reason === 'suspended' ? 403 : 401
+      const status =
+        result.reason === 'locked' || result.reason === 'blocked'
+          ? 429
+          : result.reason === 'suspended'
+            ? 403
+            : 401
       return c.json(
         {
           type: 'about:blank',

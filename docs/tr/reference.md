@@ -310,7 +310,7 @@ webhook yönetimi ve `verifyWebhook`. Ayrıntılar: [sdk/README.md](../../sdk/RE
 Servis JMAP sunar (RFC 8620 çekirdek, RFC 8621 mail). İstemci `https://api.mail.bira.pizza/.well-known/jmap`
 adresinden session'ı bulur (`/jmap/session`'a yönlendirir). Giriş, hesabın mail adresi ve şifresiyle HTTP
 Basic'tir; her kullanıcı yalnızca kendi hesabını görür. Aynı adres için 15 dakikada 10 yanlış şifreden sonra
-adres kilitlenir (`429`). Başarılı girişler 5 dakika bellekte tutulur (her istekte scrypt çalışmasın diye);
+adres o istemci için kilitlenir (`429`, bütün istemciler toplamında sınır 50). Başarılı girişler 5 dakika bellekte tutulur (her istekte scrypt çalışmasın diye);
 şifre değişince bu kayıt geçersiz olur.
 
 Şu an desteklenenler: `Core/echo`, `Mailbox/get`, `Mailbox/query`, `Thread/get`, `Email/get` (gövde yapısı,
@@ -440,7 +440,15 @@ olarak kapalıdır ve `SMTP_TLS_KEY_FILE`/`SMTP_TLS_CERT_FILE` ister; şifreler 
 kabul edilir. Hesap yalnızca kendi adresiyle gönderebilir (MAIL FROM ve From başlığı). Eksik `Date` ve
 `Message-ID` eklenir, `Bcc` başlığı silinir, Received başlığında istemcinin IP'si yazmaz. Mail, gönderme
 API'si ile aynı kuyruğa girer: DKIM, limitler, spam taraması ve engel listesi aynen geçerlidir.
-Sent kopyasını istemci kendisi IMAP ile kaydeder. 10 hatalı şifreden sonra adres 15 dakika kilitlenir.
+Sent kopyasını istemci kendisi IMAP ile kaydeder. 10 hatalı şifreden sonra adres o istemci için 15 dakika
+kilitlenir (bütün istemciler toplamında sınır 50).
+
+**Şifre tahmini koruması:** bir IPv4 adresi ya da IPv6 /64, `LOGIN_FAILURE_WINDOW_HOURS` (24) saat içinde
+`LOGIN_MAX_FAILURES_PER_IP` (10) farklı hatalı giriş denerse engellenir; hangi adresleri denediği fark etmez
+ve SMTP, IMAP, POP3, JMAP, DAV ile OAuth posta kutusu girişi birlikte sayılır. Engelli istemci SMTP, IMAP ve
+POP3'te bağlanırken reddedilir, HTTP'de `429` alır. Aynı yanlış şifrenin tekrarı bir kez sayılır. Doğru giriş
+yalnızca o adresin hatalarını siler. Özel ağ adresleri (proxy, Docker ağ geçidi) engellenmez. Sayaçlar
+bellektedir, yeniden başlatma sıfırlar. `0` kapatır.
 
 ### Şikâyetler (FBL)
 
@@ -894,7 +902,9 @@ giriş linki taşıyan mailler (doğrulama, şifre sıfırlama, magic link, dave
 Panel: `https://api.mail.bira.pizza/console` (eski `/admin/ui` buraya yönlenir). Admin ve misafirler
 aynı paneli kullanır, ekranlar role göre değişir. Admin girişi `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
 HttpOnly ve SameSite=Strict bir oturum çerezi verilir; token'ın kendisi çerezde tutulmaz. Token
-değişince tüm oturumlar düşer. Aynı IP'den 15 dakikada 10 hatalı denemeden sonra giriş kilitlenir.
+değişince tüm oturumlar düşer. Aynı istemciden (IPv4 adresi ya da IPv6 /64) 15 dakikada 10 hatalı
+denemeden sonra giriş kilitlenir; özel ağ adreslerinde (Docker ağ geçidi, birçok kişi olabilir) sınır 100'dür.
+E-posta ile giriş linki de aynı istemciden 15 dakikada en fazla 10 kez istenebilir.
 
 Sayfalar: genel bakış, uygulamalar (askıya alma, gönderimi duraklatma, günlük limit, API anahtarları,
 DNS kayıtları), hesaplar, giden kuyruk (her alıcının durumu ve karşı sunucunun son yanıtı), engel
