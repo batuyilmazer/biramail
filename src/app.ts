@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { asc, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { AdminSessions, GuestSessions } from './admin/session.js'
+import { AdminSessions, GuestSessions, SessionRevocations } from './admin/session.js'
 import type { Alerter } from './alerts/alerter.js'
 import { AudienceTokens } from './audiences/tokens.js'
 import type { Config } from './config.js'
@@ -20,6 +20,7 @@ import { mcpRoutes } from './mcp/server.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
 import { bodyLimits } from './middleware/body-limits.js'
 import { sameOriginPosts } from './middleware/same-origin.js'
+import { strictTransport } from './middleware/strict-transport.js'
 import type { BlocklistStatus } from './outbound/blocklist.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import type { Throttle } from './outbound/throttle.js'
@@ -93,6 +94,7 @@ export interface AppDeps {
       Pick<
         Config,
         | 'FORWARD_MAX_TARGETS'
+        | 'LINK_SECRET'
         | 'PUBLIC_API_URL'
         | 'BASE_DOMAIN_APP'
         | 'MAIL_CLIENT_HOST'
@@ -151,13 +153,14 @@ export function createApp({
   const store = new MessageStore(db, blobs)
   const accounts = new AccountService(db, store)
   const queue = new OutboundQueue(db, blobs, outboundScan)
+  const linkSecret = config.LINK_SECRET ?? config.ADMIN_TOKEN
   const unsubscribeTokens = new UnsubscribeTokens(
-    createHmac('sha256', config.ADMIN_TOKEN).update('unsubscribe').digest('hex'),
+    createHmac('sha256', linkSecret).update('unsubscribe').digest('hex'),
   )
   const publicApiUrl = config.PUBLIC_API_URL ?? `https://api.${config.MAIL_BASE_DOMAIN}`
   const reveals = new SecretReveals()
   const trackingTokens = new TrackingTokens(
-    createHmac('sha256', config.ADMIN_TOKEN).update('tracking').digest('hex'),
+    createHmac('sha256', linkSecret).update('tracking').digest('hex'),
   )
   const emails = new EmailService(
     db,
@@ -185,6 +188,7 @@ export function createApp({
     })
   })
 
+  app.use('*', strictTransport)
   app.use('*', bodyLimits(config.MAX_MESSAGE_BYTES))
   // Before every console route, the OAuth consent page included.
   app.use('/console/*', sameOriginPosts)
@@ -231,9 +235,7 @@ export function createApp({
     audiences,
     emails,
     queue,
-    tokens: new AudienceTokens(
-      createHmac('sha256', config.ADMIN_TOKEN).update('audiences').digest('hex'),
-    ),
+    tokens: new AudienceTokens(createHmac('sha256', linkSecret).update('audiences').digest('hex')),
     baseUrl: publicApiUrl.replace(/\/+$/, ''),
   })
   const contactRoutes = v1ContactRoutes(contactService, audiences, subscriptions)
@@ -260,8 +262,9 @@ export function createApp({
 
   // The panel's pages and login are public; everything else under /admin needs the token
   // or a panel session.
-  const adminSessions = new AdminSessions(config.ADMIN_TOKEN)
-  const guestSessions = new GuestSessions(config.ADMIN_TOKEN)
+  const revocations = new SessionRevocations(db)
+  const adminSessions = new AdminSessions(config.ADMIN_TOKEN, revocations)
+  const guestSessions = new GuestSessions(config.ADMIN_TOKEN, revocations)
   const passes = new PassService(db)
   const passTokens = new PassTokenService(db)
   const oauth = oauthService ?? new OAuthService(db)

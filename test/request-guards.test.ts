@@ -78,6 +78,39 @@ describe('request body limits', () => {
   })
 })
 
+describe('authenticated bodies without a length', () => {
+  it('stops reading at the ceiling and passes smaller ones', async () => {
+    const { key } = await t.appWithKey('shop')
+    const post = (body: ReadableStream, token: string) =>
+      t.app.request('/v1/templates', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body,
+        duplex: 'half',
+      } as RequestInit)
+    const large = chunked(32 * 1024 * 1024)
+    expect((await post(large.body, key)).status).toBe(413)
+    expect(large.seen.bytes).toBeLessThan(5 * 1024 * 1024)
+
+    const stranger = chunked(32 * 1024 * 1024)
+    expect((await post(stranger.body, 'bm_wrong')).status).toBe(401)
+    expect(stranger.seen.bytes).toBeLessThan(256 * 1024)
+
+    const small = new Response(JSON.stringify({ name: 'small', subject: 's', html: '<p>x</p>' }))
+      .body as ReadableStream
+    expect((await post(small, key)).status).toBe(201)
+  })
+})
+
+describe('strict transport security', () => {
+  it('is sent over HTTPS only', async () => {
+    const https = await t.app.request('/health', { headers: { 'x-forwarded-proto': 'https' } })
+    expect(https.headers.get('strict-transport-security')).toBe('max-age=31536000')
+    const http = await t.app.request('/health')
+    expect(http.headers.get('strict-transport-security')).toBeNull()
+  })
+})
+
 describe('console form posts', () => {
   const login = (headers: Record<string, string>) =>
     t.app.request('https://api.mail.example.test/console/login/admin', {

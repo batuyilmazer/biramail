@@ -20,8 +20,8 @@ const tooLarge = (c: Context) =>
 
 /**
  * Caps request bodies. Public routes are counted while reading, with or without a
- * Content-Length. Authenticated routes only have the announced length checked here, because
- * reading the body would come before their credential check.
+ * Content-Length. On authenticated routes the announced length is checked, and a body without
+ * one is counted while the route reads it, so nothing is read before the credential check.
  */
 export function bodyLimits(maxMessageBytes: number) {
   const small = bodyLimit({ maxSize: PUBLIC_BODY_BYTES, onError: tooLarge })
@@ -32,7 +32,24 @@ export function bodyLimits(maxMessageBytes: number) {
     const path = c.req.path
     if (path === '/tlsrpt') return report(c, next)
     if (!AUTHENTICATED.test(path) || PUBLIC_EXCEPTIONS.test(path)) return small(c, next)
-    if (Number(c.req.header('content-length') ?? 0) > ceiling) return tooLarge(c)
-    return next()
+    const announced = c.req.header('content-length')
+    if (announced !== undefined) return Number(announced) > ceiling ? tooLarge(c) : next()
+    if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.req.raw.body) return next()
+    let size = 0
+    let exceeded = false
+    const counted = c.req.raw.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          size += chunk.byteLength
+          if (size > ceiling) {
+            exceeded = true
+            controller.error(new Error('Request body is too large'))
+          } else controller.enqueue(chunk)
+        },
+      }),
+    )
+    c.req.raw = new Request(c.req.raw, { body: counted, duplex: 'half' } as RequestInit)
+    await next()
+    if (exceeded) c.res = tooLarge(c)
   })
 }

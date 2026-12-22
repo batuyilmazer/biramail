@@ -185,6 +185,9 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
       if (parts.length === 0) throw new Error('no report attachment')
       for (const part of parts) {
         const report = parseDmarcReport(part.content)
+        if (opts.reports && !(await opts.reports.covers(report.domain))) {
+          throw new Error('not a domain of this server')
+        }
         const stored = (await opts.reports?.saveDmarc(report)) ?? false
         const totals = dmarcTotals(report.records)
         const fields = {
@@ -210,7 +213,9 @@ export function createInboundSmtp(opts: InboundSmtpOptions): SMTPServer {
       )
       if (parts.length === 0) throw new Error('no report attachment')
       for (const part of parts) {
-        const report = parseTlsReport(part.content)
+        const all = parseTlsReport(part.content)
+        const report = opts.reports ? await opts.reports.ownPolicies(all) : all
+        if (!report) throw new Error('no policy domain of this server')
         logTlsReport(opts.logger, report, 'mail')
         await opts.reports
           ?.saveTls(report, 'mail')
