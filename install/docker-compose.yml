@@ -47,7 +47,7 @@ services:
     mem_limit: ${APP_MEMORY:-512m}
 
   db:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     env_file: db.env
