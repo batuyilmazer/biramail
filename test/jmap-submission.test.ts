@@ -243,6 +243,27 @@ describe('JMAP EmailSubmission', () => {
 })
 
 describe('JMAP delayed send and undo', () => {
+  it('refuses a stored message with a second From header', async () => {
+    const s = await account()
+    const raw = `From: ${s.account.address}\r\nFrom: boss@example.com\r\nTo: x@example.com\r\nSubject: s\r\n\r\nHi\r\n`
+    const put = await t.request('POST', `/v1/accounts/${s.account.id}/messages`, {
+      token: s.key,
+      raw,
+    })
+    const { message } = await put.json()
+    const [[, res]] = await s.sub([
+      [
+        'EmailSubmission/set',
+        {
+          accountId: s.account.id,
+          create: { a: { identityId: s.account.id, emailId: message.id } },
+        },
+        '0',
+      ],
+    ])
+    expect(res.notCreated.a.type).toBe('forbiddenFrom')
+  })
+
   it('holds a submission with FUTURERELEASE parameters and cancels it', async () => {
     const s = await account()
     const session = await (

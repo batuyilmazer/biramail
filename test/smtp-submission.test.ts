@@ -129,6 +129,27 @@ describe('SMTP submission', () => {
     expect(raw).not.toMatch(/^Bcc:/im)
   })
 
+  it('refuses a second From and a Sender that is not the account', async () => {
+    const a = await account('subapp', 'ali')
+    const send = (head: string) =>
+      transport({ user: a.address }).sendMail({
+        envelope: { from: a.address, to: ['x@example.org'] },
+        raw: `From: Ali <${a.address}>\r\n${head}To: x@example.org\r\nSubject: s\r\n\r\nFrom: body\r\n`,
+      })
+    for (const head of [
+      'From: Boss <boss@example.org>\r\n',
+      'FROM : boss@example.org\r\n',
+      'Sender: boss@example.org\r\n',
+      `Sender: "${a.address}" <boss@example.org>\r\n`,
+      `Sender: ${a.address}\r\nSender: ${a.address}\r\n`,
+    ]) {
+      await expect(send(head)).rejects.toMatchObject({ responseCode: 550 })
+    }
+    expect(await t.db.select().from(outboundMessages)).toHaveLength(0)
+    await send(`Sender: Ali\r\n <${a.address}>\r\n`)
+    expect(await t.db.select().from(outboundMessages)).toHaveLength(1)
+  })
+
   it('requires authentication', async () => {
     const a = await account('subapp', 'ali')
     await expect(

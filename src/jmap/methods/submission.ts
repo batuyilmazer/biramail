@@ -10,6 +10,7 @@ import { isOwnSender } from '../../lib/plus.js'
 import { HoldError, holdUntil } from '../../lib/release.js'
 import { EmailService } from '../../services/emails.js'
 import { dropHeaderFields } from '../../smtp/auth-check.js'
+import { originatorProblem } from '../../smtp/sender-headers.js'
 import { accountOf, getIds, propertyList, utcDate, window } from '../args.js'
 import { invalidArguments, MethodError } from '../errors.js'
 import { resolveId, runSet, SetError } from '../set.js'
@@ -425,7 +426,10 @@ export const submissionSet: MethodDef = {
         if (envelope.rcptTo.length === 0) throw new SetError('noRecipients')
         if (envelope.rcptTo.length > MAX_RECIPIENTS) throw new SetError('tooManyRecipients')
 
-        const raw = dropHeaderFields(await ctx.store.raw(message), (name) => name === 'bcc')
+        const stored = await ctx.store.raw(message)
+        const problem = originatorProblem(stored, (a) => isOwnSender(ctx.account, a))
+        if (problem) throw new SetError('forbiddenFrom', problem)
+        const raw = dropHeaderFields(stored, (name) => name === 'bcc')
         const now = new Date()
         const scheduledAt = releaseAt(envelope, ctx.account.sendDelaySeconds, now)
         let queued: Awaited<ReturnType<typeof ctx.queue.enqueue>>
