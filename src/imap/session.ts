@@ -131,6 +131,11 @@ interface FetchItem {
   label?: string
 }
 
+/** Nothing before the login needs more than a user name and a password. */
+const PRE_LOGIN_LIMITS = { maxLiteral: 8 * 1024, maxCommand: 64 * 1024 }
+/** Input queued behind a running command before the socket is paused. */
+const MAX_PENDING_BYTES = 256 * 1024
+
 /**
  * One IMAP connection (IMAP4rev1 with LITERAL+, IDLE, UIDPLUS, MOVE, NAMESPACE, ID, UNSELECT,
  * CHILDREN, SPECIAL-USE). Commands run one at a time in arrival order.
@@ -154,6 +159,8 @@ export class ImapSession {
   private authWait: { tag: string } | null = null
   private timer: NodeJS.Timeout | null = null
   private closed = false
+  /** A command is being processed; input arriving meanwhile is queued. */
+  private running = false
 
   constructor(
     socket: Socket,
@@ -162,7 +169,7 @@ export class ImapSession {
     this.socket = socket
     this.reader = new CommandReader({
       maxLine: 64 * 1024,
-      maxLiteral: o.maxMessageBytes,
+      ...PRE_LOGIN_LIMITS,
       onContinue: () => this.write('+ Ready for literal data\r\n'),
       onTooBig: (tag, size) =>
         this.write(`${tag} NO [TOOBIG] Literal of ${size} bytes is too large\r\n`),
@@ -247,8 +254,20 @@ export class ImapSession {
   private onData(chunk: Buffer) {
     this.touch()
     this.reader.push(chunk)
+    // A client that sends faster than its commands run waits, instead of filling our memory.
+    const { socket } = this
+    const pause = this.running && this.reader.buffered > MAX_PENDING_BYTES
+    if (pause) socket.pause()
     this.chain = this.chain
-      .then(() => this.drain())
+      .then(async () => {
+        this.running = true
+        try {
+          await this.drain()
+        } finally {
+          this.running = false
+          if (pause) socket.resume()
+        }
+      })
       .catch((err) => {
         this.o.logger.error('imap session error', { error: String(err) })
         this.write('* BYE Internal error\r\n')
@@ -565,6 +584,10 @@ export class ImapSession {
     this.account = res.account
     this.app = res.app
     this.state = 'auth'
+    this.reader.setLimits({
+      maxLiteral: this.o.maxMessageBytes,
+      maxCommand: this.o.maxMessageBytes + 256 * 1024,
+    })
     this.o.logger.info('imap login', {
       app_id: res.app.id,
       account_id: res.account.id,

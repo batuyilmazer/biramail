@@ -7,9 +7,11 @@ import type { Logger } from '../src/lib/logger.js'
 import { MtaStsResolver } from '../src/outbound/mta-sts.js'
 import { outlookAutodiscover, thunderbirdConfig } from '../src/protocols/client-config.js'
 import {
+  MAX_TLS_REPORT_JSON_BYTES,
   mxMatches,
   parsePolicy,
   parseStsRecord,
+  parseTlsReport,
   policyId,
   policyText,
 } from '../src/protocols/mta-sts.js'
@@ -176,6 +178,11 @@ describe('MTA-STS and TLS reports', () => {
 
     const bad = await t.request('POST', '/tlsrpt', { raw: 'nope', contentType: 'application/json' })
     expect(bad.status).toBe(400)
+  })
+
+  it('refuses TLS reports that unpack to far more than a report', () => {
+    const bomb = gzipSync(Buffer.alloc(MAX_TLS_REPORT_JSON_BYTES + 1, 0x20))
+    expect(() => parseTlsReport(bomb)).toThrow(/larger than/)
   })
 
   it('reads TLS reports mailed to the report address instead of storing them', async () => {
