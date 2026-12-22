@@ -15,6 +15,12 @@ export interface LoginGuardOptions {
   exempt?: (ip: string) => boolean
 }
 
+interface Attempt {
+  address: string
+  at: number
+  failed: boolean
+}
+
 const MAX_CLIENTS = 10_000
 
 /**
@@ -24,8 +30,8 @@ const MAX_CLIENTS = 10_000
  * block its whole network.
  */
 export class LoginGuard {
-  /** Client -> attempt (digest of address and password) -> address tried and time. */
-  private readonly clients = new Map<string, Map<string, { address: string; at: number }>>()
+  /** Client -> digest of address and password -> attempt. */
+  private readonly clients = new Map<string, Map<string, Attempt>>()
   private readonly now: () => number
   private readonly exempt: (ip: string) => boolean
 
@@ -39,20 +45,30 @@ export class LoginGuard {
     return this.recent(ipKey(ip)).size >= this.o.maxFailures
   }
 
-  fail(ip: string | undefined, address: string, attempt: string): void {
+  /** Counts an attempt before its password is checked; settle it with fail, succeed or cancel. */
+  begin(ip: string | undefined, address: string, attempt: string): void {
     if (!ip || this.exempt(ip)) return
     const key = ipKey(ip)
     const tried = this.recent(key)
-    if (tried.size >= this.o.maxFailures || tried.has(attempt)) return
-    tried.set(attempt, { address, at: this.now() })
-    // Reinserted, so the map stays ordered by last failure and the oldest is dropped first.
+    if (tried.has(attempt)) return
+    tried.set(attempt, { address, at: this.now(), failed: false })
+    // Reinserted, so the map stays ordered by last attempt and the oldest is dropped first.
     this.clients.delete(key)
     this.clients.set(key, tried)
     if (this.clients.size > MAX_CLIENTS) {
       const oldest = this.clients.keys().next().value
       if (oldest !== undefined) this.clients.delete(oldest)
     }
-    if (tried.size >= this.o.maxFailures) this.o.onBlock?.(ip)
+  }
+
+  fail(ip: string | undefined, attempt: string): void {
+    if (!ip) return
+    const tried = this.clients.get(ipKey(ip))
+    const entry = tried?.get(attempt)
+    if (!tried || !entry || entry.failed) return
+    entry.failed = true
+    const failed = [...tried.values()].filter((v) => v.failed).length
+    if (failed === this.o.maxFailures) this.o.onBlock?.(ip)
   }
 
   /** A correct login forgives earlier typos for that address only, not guesses at others. */
@@ -63,7 +79,14 @@ export class LoginGuard {
     for (const [attempt, v] of tried) if (v.address === address) tried.delete(attempt)
   }
 
-  private recent(key: string): Map<string, { address: string; at: number }> {
+  /** The password could not be checked (e.g. the database was down). */
+  cancel(ip: string | undefined, attempt: string): void {
+    if (!ip) return
+    const tried = this.clients.get(ipKey(ip))
+    if (tried?.get(attempt)?.failed === false) tried.delete(attempt)
+  }
+
+  private recent(key: string): Map<string, Attempt> {
     const tried = this.clients.get(key)
     if (!tried) return new Map()
     const t = this.now()
