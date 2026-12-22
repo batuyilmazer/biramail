@@ -92,6 +92,52 @@ afterAll(async () => {
 
 const PASSWORD = 'correct horse battery'
 
+/** Sends raw bytes and returns what the server answers within a moment. */
+async function sendRaw(send: (string | Buffer)[], until: RegExp) {
+  const socket = connect(port, '127.0.0.1')
+  let out = ''
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no ${until} in: ${out}`)), 5000)
+      socket.on('error', () => {})
+      socket.on('data', (d) => {
+        out += d.toString()
+        if (until.test(out)) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      for (const s of send) socket.write(s)
+    })
+  } finally {
+    socket.destroy()
+  }
+  return out
+}
+
+describe('limits before the login', () => {
+  it('refuses large literals and long commands', async () => {
+    const one = await sendRaw(['a LOGIN {60000}\r\n'], /a NO \[TOOBIG\]/)
+    expect(one).not.toContain('Ready for literal')
+    const many = Array.from({ length: 20 }, () => ` {8000+}\r\n${'x'.repeat(8000)}`)
+    await sendRaw(['a LOGIN', ...many], /a NO \[TOOBIG\]/)
+  })
+
+  it('still takes literals for the login and large messages after it', async () => {
+    const { address } = await account('limits', 'veli')
+    const msg = `Subject: big\r\n\r\n${'x'.repeat(40_000)}\r\n`
+    const out = await sendRaw(
+      [
+        `a LOGIN {${address.length}+}\r\n${address} {${PASSWORD.length}+}\r\n${PASSWORD}\r\n`,
+        `b APPEND INBOX {${msg.length}+}\r\n${msg}\r\n`,
+      ],
+      /b (OK|NO|BAD)/,
+    )
+    expect(out).toMatch(/a OK/)
+    expect(out).toMatch(/b OK/)
+  })
+})
+
 async function account(slug = 'imapapp', local = 'ali') {
   const a = await t.appWithKey(slug)
   const res = await t.request('POST', '/v1/accounts', {

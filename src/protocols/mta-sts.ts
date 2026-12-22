@@ -100,11 +100,18 @@ interface RawTlsReport {
   }[]
 }
 
+/** Largest TLS report we parse, unpacked. Real ones are a few KiB; more is a gzip bomb. */
+export const MAX_TLS_REPORT_JSON_BYTES = 5 * 1024 * 1024
+
 /**
  * Reads one TLS report (RFC 8460 section 4): JSON, gzip-compressed or not. Throws on garbage.
  */
 export function parseTlsReport(body: Buffer): TlsReportSummary {
-  const json = body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body) : body
+  if (body.length > MAX_TLS_REPORT_JSON_BYTES) throw new Error('TLS report too large')
+  const json =
+    body[0] === 0x1f && body[1] === 0x8b
+      ? gunzipSync(body, { maxOutputLength: MAX_TLS_REPORT_JSON_BYTES })
+      : body
   const r = JSON.parse(json.toString('utf8')) as RawTlsReport
   if (!r || typeof r !== 'object' || !Array.isArray(r.policies)) {
     throw new Error('not a TLS report')

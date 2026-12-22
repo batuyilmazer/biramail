@@ -18,6 +18,8 @@ import type { Logger } from './lib/logger.js'
 import { parseWith } from './lib/validation.js'
 import { mcpRoutes } from './mcp/server.js'
 import { adminAuth, appAuth } from './middleware/auth.js'
+import { bodyLimits } from './middleware/body-limits.js'
+import { sameOriginPosts } from './middleware/same-origin.js'
 import type { BlocklistStatus } from './outbound/blocklist.js'
 import { OutboundQueue, type OutboundScanOptions } from './outbound/queue.js'
 import type { Throttle } from './outbound/throttle.js'
@@ -179,6 +181,10 @@ export function createApp({
       app_id: c.var.app?.id,
     })
   })
+
+  app.use('*', bodyLimits(config.MAX_MESSAGE_BYTES))
+  // Before every console route, the OAuth consent page included.
+  app.use('/console/*', sameOriginPosts)
 
   app.get('/health', (c) => c.json({ status: 'ok' }))
   app.get('/health/ready', async (c) => {
