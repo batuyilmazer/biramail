@@ -9,9 +9,9 @@ service's own HTTP API with the caller's credentials.
 
 | Credential | Scope | Example tools |
 | --- | --- | --- |
-| `ADMIN_TOKEN` | operator | `setup_app`, `list_apps`, `update_app`, keys, domains, addresses, webhooks, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `get_warmup`, `update_warmup`, and every app-key management tool per app (see below) |
+| `ADMIN_TOKEN` | operator | `setup_app`, `list_apps`, `update_app` (also `status`: turn a suspended app back on), `get_app_usage`, keys, domains, addresses, webhooks, `search_logs`, `log_stats`, `overview`, `outbound_queue`, `retry_outbound`, `cancel_outbound`, `list_suppressions`, `delete_suppression`, `check_blocklists`, `dmarc_reports`, `tls_reports`, `list_all_accounts`, `set_account_quota`, `pause_sending`, passes, `get_warmup`, `update_warmup`, and every app-key management tool per app (see below) |
 | `bmg_...` guest key (made on the console's MCP page) | guest | the operator's app tools, limited to the guest's own apps and pass limits, `my_pass` |
-| `bm_...` app API key | one app | `send_email`, `get_email`, `list_templates`, `save_template`, accounts, mail (see below), domains, webhooks, magic links, invite codes, addresses, contacts, topics, segments, broadcasts (`create_broadcast`, `preview_broadcast`, `send_test_broadcast`, `send_broadcast`) |
+| `bm_...` app API key | one app | `send_email`, `send_batch`, `get_email`, `reschedule_email`, `cancel_email`, templates (`get_template`, `preview_template`, `save_template`), accounts, auto-reply (`set_vacation`), rules (`get_rules`, `set_rules`), catch-all, mail (see below), domains, webhooks (update, rotate secret, deliveries, retry), magic links, invite codes, addresses, contacts (import, export, topics), topics, segments (members), signup forms, broadcasts |
 | `bmo_...` OAuth access token | what the user granted | same as the identity behind it; a mailbox grant gets only that mailbox's mail tools |
 
 Mail tools work on one mailbox (account) of the app: `list_mailboxes`, `list_messages` (filter by
@@ -24,7 +24,28 @@ mail needs an app key, a one-app grant or a mailbox grant.
 Operator and guest connections also get the app-key management tools with an extra `app_id`:
 account settings and forwarding (`update_account`), deletes (`delete_account`, `delete_webhook`,
 `delete_domain`, `release_address`), templates, contacts, topics, segments, broadcasts and invite
-codes. Sending mail and reading mailboxes are left out on purpose.
+codes, auto-reply and rules, catch-all, signup forms, webhook deliveries. Sending mail and reading
+mailboxes are left out on purpose.
+
+### API keys
+
+`create_api_key` (and `setup_app`) choose what the key may do: `access: "send"` (only
+`POST /v1/emails`), `"read"` (read-only) or `"full"` (default), or an exact `permissions` list
+(`list_api_keys` shows the presets).
+
+A new key does not appear in the chat by default (`deliver: "link"`): the result has
+`api_key.reveal_url`, a console link that works once, for 10 minutes, and only for the person
+signed in to the console as the operator or the guest who made it. Code and `.env` lines in the
+result say `BIRAMAIL_KEY_FROM_LINK` where the key goes. The link is kept in memory, so a restart
+drops it; revoke and make the key again then. Ask for `deliver: "chat"` only when the assistant
+must put the key into code or a server itself.
+
+### DNS checks
+
+`get_dns_records` also reads live DNS (`live`): whether an MX of the app's `<slug>.<base>` domain
+points to the server, whether SPF is there, and whether the name has its own A/AAAA/CNAME record,
+which the base domain's wildcard does not cover. `check_slug` returns the same check (`dns`)
+before an app is created. See the [Quickstart](quickstart.md#when-the-wildcard-does-not-cover-your-app).
 
 ### Mailbox grants (AI assistants)
 

@@ -2,8 +2,12 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { featurePatchSchema } from '../lib/features.js'
 import { publicUrlSchema } from '../lib/safe-http.js'
+import { presets, scopes } from '../lib/scopes.js'
+import { updateSegmentSchema, updateTopicSchema } from '../services/audiences.js'
 import { createPassSchema, updatePassSchema } from '../services/passes.js'
+import { rulesSchema } from '../services/rule-types.js'
 import { setupInputSchema } from '../services/setup.js'
+import { createFormSchema, updateFormSchema } from '../services/subscriptions.js'
 import { WarmupPatch } from '../services/warmup.js'
 import { WEBHOOK_EVENTS } from '../webhooks/events.js'
 
@@ -22,7 +26,7 @@ export interface MailboxGrant {
 
 /** Calls the service's own HTTP API as the connected identity. */
 export type ApiCall = (
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ) => Promise<{ ok: boolean; status: number; body: unknown }>
@@ -61,7 +65,49 @@ interface ToolDef<S extends z.ZodObject> {
   readOnly?: boolean
   /** Cannot be undone (delete, revoke): clients ask before calling. */
   destructive?: boolean
-  run: (args: z.infer<S>, call: ApiCall) => ReturnType<ApiCall>
+  run: (args: z.infer<S>, call: ApiCall, ctx: ToolContext) => ReturnType<ApiCall>
+}
+
+/** What a tool may use besides the API. */
+export interface ToolContext {
+  /** Stores a secret behind a one-time console link for the connected person; the link. */
+  reveal?: (secret: string, label: string) => string
+}
+
+const deliver = z
+  .enum(['link', 'chat'])
+  .default('link')
+  .describe(
+    'link (default): the key is not shown here; the person opens a one-time console link ' +
+      '(10 minutes, needs their console sign-in) and copies it. chat: the key comes back in ' +
+      'this result, only when you must put it into code or a server yourself.',
+  )
+
+/** Swaps the plain API key in a result for a one-time console link (decision: link by default). */
+function withReveal(
+  r: Awaited<ReturnType<ApiCall>>,
+  mode: 'link' | 'chat',
+  ctx: ToolContext,
+  label: string,
+): Awaited<ReturnType<ApiCall>> {
+  if (!r.ok || mode === 'chat' || !ctx.reveal) return r
+  const body = r.body as { api_key?: { key?: string } } | null
+  const key = body?.api_key?.key
+  if (!key) return r
+  const url = ctx.reveal(key, label)
+  const hidden = JSON.parse(JSON.stringify(body).replaceAll(key, 'BIRAMAIL_KEY_FROM_LINK'))
+  delete hidden.api_key.key
+  return {
+    ...r,
+    body: {
+      ...hidden,
+      api_key: { ...hidden.api_key, reveal_url: url },
+      note:
+        'The API key is not shown here. Give the person reveal_url: it opens once, within 10 ' +
+        'minutes, in their console. Where code or .env lines below say BIRAMAIL_KEY_FROM_LINK, ' +
+        'they paste the key.',
+    },
+  }
 }
 
 function define<S extends z.ZodObject>(def: ToolDef<S>): ToolDef<z.ZodObject> {
@@ -79,8 +125,14 @@ function managerTools(scope: 'admin' | 'guest') {
         '@base-domain send addresses, own domains, an optional webhook and an API key. Returns the ' +
         'API key (shown only once), .env lines, ready code to send a first email, the DNS records ' +
         'of own domains and the MCP command for the new app. Check slugs with check_slug first.',
-      input: setupInputSchema,
-      run: (args, call) => call('POST', '/setup', args),
+      input: setupInputSchema.extend({ deliver }),
+      run: async ({ deliver: mode, ...args }, call, ctx) =>
+        withReveal(
+          await call('POST', '/setup', args),
+          mode,
+          ctx,
+          `${args.slug} · ${args.key_name ?? 'default'}`,
+        ),
     }),
     setup_options: define({
       description:
@@ -91,7 +143,9 @@ function managerTools(scope: 'admin' | 'guest') {
       run: (_a, call) => call('GET', '/setup/options'),
     }),
     check_slug: define({
-      description: 'Whether an app slug is valid and free, and the mail domain it would get.',
+      description:
+        'Whether an app slug is valid and free, the mail domain it would get, and (dns) whether ' +
+        'that name already has its own DNS records that the wildcard MX/SPF does not cover.',
       input: z.object({ slug: z.string().max(64) }),
       readOnly: true,
       run: (a, call) => call('GET', `/setup/slug${qs(a)}`),
@@ -116,18 +170,47 @@ function managerTools(scope: 'admin' | 'guest') {
     }),
     update_app: define({
       description:
-        'Change an app: name, features, daily send limit, account limit, base domain access.',
+        scope === 'admin'
+          ? 'Change an app: status (active turns a suspended app back on, suspended turns it ' +
+            'off), name, features, limits, base domain access, storage, tracking.'
+          : 'Change an app: name, features, daily send limit, account limit, base domain access.',
       input: appId.extend({
         name: z.string().min(1).max(100).optional(),
         features: featurePatchSchema.optional(),
         daily_send_limit: z.number().int().min(0).optional(),
         max_accounts: z.number().int().min(0).nullable().optional(),
         base_domain_access: z.boolean().optional(),
+        broadcast_share: z
+          .number()
+          .int()
+          .min(0)
+          .max(100)
+          .optional()
+          .describe('Percent of the daily limit newsletters may use'),
+        ...(scope === 'admin'
+          ? {
+              status: z.enum(['active', 'suspended']).optional(),
+              default_quota_bytes: z.number().int().min(0).optional(),
+              max_storage_bytes: z.number().int().min(0).nullable().optional(),
+              tracking: z
+                .object({ opens: z.boolean().optional(), clicks: z.boolean().optional() })
+                .optional(),
+            }
+          : {}),
       }),
       run: ({ app_id, ...patch }, call) => call('PATCH', `/apps/${app_id}`, patch),
     }),
+    get_app_usage: define({
+      description: 'Usage of an app: accounts, storage, keys, mail sent today and recently.',
+      input: appId,
+      readOnly: true,
+      run: (a, call) => call('GET', `/apps/${a.app_id}/usage`),
+    }),
     get_dns_records: define({
-      description: "DNS records of the app's primary mail domain.",
+      description:
+        "DNS records of the app's primary mail domain, and (live) what public DNS really " +
+        'serves: a <slug>.<base> name with its own A record is not covered by the wildcard; ' +
+        'live.warning then says what to add.',
       input: appId,
       readOnly: true,
       run: (a, call) => call('GET', `/apps/${a.app_id}/dns`),
@@ -139,9 +222,29 @@ function managerTools(scope: 'admin' | 'guest') {
       run: (a, call) => call('GET', `/apps/${a.app_id}/keys`),
     }),
     create_api_key: define({
-      description: 'Create an API key for an app. The key is returned once.',
-      input: appId.extend({ name: z.string().min(1).max(100) }),
-      run: (a, call) => call('POST', `/apps/${a.app_id}/keys`, { name: a.name }),
+      description:
+        'Create an API key for an app. access: send (only POST /v1/emails), read (read-only), ' +
+        'full (default); or list exact permissions (see list_api_keys for the presets).',
+      input: appId.extend({
+        name: z.string().min(1).max(100),
+        access: z.enum(['full', 'send', 'read']).optional(),
+        deliver,
+        permissions: z
+          .array(z.enum(scopes as [string, ...string[]]))
+          .min(1)
+          .optional()
+          .describe('Exact permissions, instead of access'),
+      }),
+      run: async (a, call, ctx) =>
+        withReveal(
+          await call('POST', `/apps/${a.app_id}/keys`, {
+            name: a.name,
+            permissions: a.permissions ?? (a.access ? presets[a.access] : undefined),
+          }),
+          a.deliver,
+          ctx,
+          a.name,
+        ),
     }),
     revoke_api_key: define({
       description: 'Revoke an API key. Code using it stops working at once.',
@@ -283,6 +386,97 @@ function managerTools(scope: 'admin' | 'guest') {
         input: WarmupPatch,
         run: (a, call) => call('PATCH', '/warmup', a),
       }),
+      retry_outbound: define({
+        description:
+          'Try queued outgoing mail again now: one recipient (recipient_id, from outbound_queue), ' +
+          'or every deferred recipient of an app and/or a receiving domain.',
+        input: z.object({
+          recipient_id: uuid.optional(),
+          app_id: uuid.optional(),
+          domain: z.string().max(253).optional(),
+        }),
+        run: ({ recipient_id, ...all }, call) =>
+          recipient_id
+            ? call('POST', `/outbound/${recipient_id}/retry`)
+            : call('POST', `/outbound/retry${qs(all)}`),
+      }),
+      cancel_outbound: define({
+        description: 'Cancel a queued recipient of an outgoing mail (it is not sent).',
+        input: z.object({ recipient_id: uuid }),
+        destructive: true,
+        run: (a, call) => call('POST', `/outbound/${a.recipient_id}/cancel`),
+      }),
+      list_suppressions: define({
+        description: 'Suppressed recipients (hard bounces, complaints, unsubscribes) per app.',
+        input: z.object({
+          app_id: uuid.optional(),
+          q: z.string().max(200).optional(),
+          limit: z.number().int().min(1).max(500).default(100),
+        }),
+        readOnly: true,
+        run: (a, call) => call('GET', `/suppressions${qs(a)}`),
+      }),
+      delete_suppression: define({
+        description: 'Allow mail to a suppressed address of an app again.',
+        input: appId.extend({ address: z.string().max(320) }),
+        destructive: true,
+        run: (a, call) =>
+          call('DELETE', `/suppressions/${a.app_id}/${encodeURIComponent(a.address)}`),
+      }),
+      check_blocklists: define({
+        description: "Whether the server's sending IPs are on DNS blocklists.",
+        input: z.object({}),
+        readOnly: true,
+        run: (_a, call) => call('GET', '/blocklists'),
+      }),
+      log_stats: define({
+        description: 'Log counts by level and category over the last hours (default 24).',
+        input: z.object({ hours: z.number().int().min(1).max(2160).optional() }),
+        readOnly: true,
+        run: (a, call) => call('GET', `/logs/stats${qs(a)}`),
+      }),
+      list_all_accounts: define({
+        description: 'Mailboxes across all apps; filter by app_id or q (address).',
+        input: z.object({
+          app_id: uuid.optional(),
+          q: z.string().max(200).optional(),
+          limit: z.number().int().min(1).max(500).default(200),
+        }),
+        readOnly: true,
+        run: (a, call) => call('GET', `/accounts${qs(a)}`),
+      }),
+      set_account_quota: define({
+        description: "Set a mailbox's storage quota in bytes (default 1 GB).",
+        input: appId.extend({ account_id: uuid, quota_bytes: z.number().int().min(0) }),
+        run: (a, call) =>
+          call('PUT', `/apps/${a.app_id}/accounts/${a.account_id}/quota`, {
+            quota_bytes: a.quota_bytes,
+          }),
+      }),
+      dmarc_reports: define({
+        description:
+          'DMARC aggregate reports received for our domains (summary); report_id for one report.',
+        input: z.object({
+          report_id: uuid.optional(),
+          days: z.number().int().min(1).max(366).optional(),
+          domain: z.string().max(253).optional(),
+        }),
+        readOnly: true,
+        run: ({ report_id, ...q }, call) =>
+          call('GET', report_id ? `/reports/dmarc/${report_id}` : `/reports/dmarc${qs(q)}`),
+      }),
+      tls_reports: define({
+        description: 'SMTP TLS (TLS-RPT) reports received for our domains.',
+        input: z.object({ days: z.number().int().min(1).max(366).optional() }),
+        readOnly: true,
+        run: (a, call) => call('GET', `/reports/tls${qs(a)}`),
+      }),
+      get_pass: define({
+        description: 'One developer invite (pass) with its guest and apps.',
+        input: z.object({ pass_id: uuid }),
+        readOnly: true,
+        run: (a, call) => call('GET', `/passes/${a.pass_id}`),
+      }),
       list_passes: define({
         description: 'List developer invites (passes) with their guests and app counts.',
         input: z.object({}),
@@ -319,6 +513,9 @@ function managerTools(scope: 'admin' | 'guest') {
 const NOT_FOR_MANAGERS = new Set([
   'get_app',
   'send_email',
+  'send_batch',
+  'reschedule_email',
+  'cancel_email',
   'get_email',
   'list_emails',
   'send_magic_link',
@@ -330,8 +527,8 @@ function forApp(def: ToolDef<z.ZodObject>): ToolDef<z.ZodObject> {
     ...def,
     description: `${def.description} (per app)`,
     input: appId.extend(def.input.shape),
-    run: ({ app_id, ...rest }, call) =>
-      def.run(rest, (method, path, body) => call(method, `/apps/${app_id}/v1${path}`, body)),
+    run: ({ app_id, ...rest }, call, ctx) =>
+      def.run(rest, (method, path, body) => call(method, `/apps/${app_id}/v1${path}`, body), ctx),
   }
 }
 
@@ -643,6 +840,26 @@ function mailboxTools(grant: MailboxGrant) {
 }
 
 /** Tools for one app's code (API key): what the /v1 API does. */
+/** The body of POST /v1/emails (Resend compatible). */
+const sendEmailInput = z.object({
+  from: z.string().max(320),
+  to: z.union([z.string(), z.array(z.string()).max(50)]),
+  subject: z.string().max(998).optional(),
+  html: z.string().optional(),
+  text: z.string().optional(),
+  cc: z.union([z.string(), z.array(z.string())]).optional(),
+  bcc: z.union([z.string(), z.array(z.string())]).optional(),
+  reply_to: z.union([z.string(), z.array(z.string())]).optional(),
+  template: z
+    .object({
+      name: z.string(),
+      variables: z.record(z.string(), z.unknown()).optional(),
+      language: z.enum(['tr', 'en']).optional(),
+    })
+    .optional(),
+  scheduled_at: z.string().optional(),
+})
+
 function appTools() {
   return {
     get_app: define({
@@ -655,24 +872,7 @@ function appTools() {
       description:
         'Send an email (Resend compatible). Give html and/or text, or a template ' +
         '({ name, variables, language }): built-in or stored by the app; see list_templates.',
-      input: z.object({
-        from: z.string().max(320),
-        to: z.union([z.string(), z.array(z.string()).max(50)]),
-        subject: z.string().max(998).optional(),
-        html: z.string().optional(),
-        text: z.string().optional(),
-        cc: z.union([z.string(), z.array(z.string())]).optional(),
-        bcc: z.union([z.string(), z.array(z.string())]).optional(),
-        reply_to: z.union([z.string(), z.array(z.string())]).optional(),
-        template: z
-          .object({
-            name: z.string(),
-            variables: z.record(z.string(), z.unknown()).optional(),
-            language: z.enum(['tr', 'en']).optional(),
-          })
-          .optional(),
-        scheduled_at: z.string().optional(),
-      }),
+      input: sendEmailInput,
       run: (a, call) => call('POST', '/emails', a),
     }),
     get_email: define({
@@ -862,6 +1062,129 @@ function appTools() {
       readOnly: true,
       run: (a, call) => call('GET', `/accounts/${a.account_id}/vacation`),
     }),
+    send_batch: define({
+      description: 'Send up to 100 emails in one call (each like send_email).',
+      input: z.object({ emails: z.array(sendEmailInput).min(1).max(100) }),
+      run: (a, call) => call('POST', '/emails/batch', a.emails),
+    }),
+    reschedule_email: define({
+      description: 'Move a scheduled email to another time (ISO 8601 with offset).',
+      input: z.object({ email_id: uuid, scheduled_at: z.string().max(40) }),
+      run: (a, call) => call('PATCH', `/emails/${a.email_id}`, { scheduled_at: a.scheduled_at }),
+    }),
+    cancel_email: define({
+      description: 'Cancel a scheduled email before it is sent.',
+      input: z.object({ email_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('POST', `/emails/${a.email_id}/cancel`),
+    }),
+    get_template: define({
+      description: 'One stored or built-in template with its content and variables.',
+      input: z.object({ name: z.string().min(1).max(100) }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/templates/${encodeURIComponent(a.name)}`),
+    }),
+    preview_template: define({
+      description: 'Render a template with variables: subject, html and text, nothing is sent.',
+      input: z.object({
+        name: z.string().min(1).max(100),
+        variables: z.record(z.string(), z.unknown()).optional(),
+        language: z.enum(['tr', 'en']).optional(),
+      }),
+      readOnly: true,
+      run: ({ name, ...body }, call) =>
+        call('POST', `/templates/${encodeURIComponent(name)}/preview`, body),
+    }),
+    get_account: define({
+      description: 'One mailbox: address, kind, quota and usage, forwarding.',
+      input: z.object({ account_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/accounts/${a.account_id}`),
+    }),
+    set_vacation: define({
+      description:
+        "Set a mailbox's auto-reply: enabled, from_date/to_date (ISO), subject, text_body, " +
+        'html_body.',
+      input: z.object({
+        account_id: uuid,
+        enabled: z.boolean().optional(),
+        from_date: z.string().max(40).nullable().optional(),
+        to_date: z.string().max(40).nullable().optional(),
+        subject: z.string().max(250).nullable().optional(),
+        text_body: z.string().max(20_000).nullable().optional(),
+        html_body: z.string().max(100_000).nullable().optional(),
+      }),
+      run: ({ account_id, ...body }, call) => call('PUT', `/accounts/${account_id}/vacation`, body),
+    }),
+    get_rules: define({
+      description: "A mailbox's inbound rules (conditions -> actions), in order.",
+      input: z.object({ account_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/accounts/${a.account_id}/rules`),
+    }),
+    set_rules: define({
+      description:
+        "Replace a mailbox's inbound rules. Read get_rules first and send the whole list back.",
+      input: z.object({ account_id: uuid, rules: rulesSchema }),
+      run: (a, call) => call('PUT', `/accounts/${a.account_id}/rules`, { rules: a.rules }),
+    }),
+    get_domain: define({
+      description: 'One own domain with its DNS records and verification state.',
+      input: z.object({ domain_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/domains/${a.domain_id}`),
+    }),
+    get_catch_all: define({
+      description: 'Catch-all mailboxes per domain (mail to unknown addresses goes there).',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/catch-all'),
+    }),
+    set_catch_all: define({
+      description: 'Send mail to unknown addresses of a domain to one mailbox.',
+      input: z.object({ domain: z.string().min(3).max(253), account_id: uuid }),
+      run: (a, call) => call('PUT', '/catch-all', a),
+    }),
+    delete_catch_all: define({
+      description: "Turn a domain's catch-all off (unknown addresses bounce again).",
+      input: z.object({ domain: z.string().min(3).max(253) }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/catch-all/${encodeURIComponent(a.domain)}`),
+    }),
+    get_webhook: define({
+      description: 'One webhook: url, events, enabled.',
+      input: z.object({ webhook_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/webhooks/${a.webhook_id}`),
+    }),
+    update_webhook: define({
+      description: 'Change a webhook: url, events, or enabled.',
+      input: z.object({
+        webhook_id: uuid,
+        url: publicUrlSchema.optional(),
+        events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).optional(),
+        enabled: z.boolean().optional(),
+      }),
+      run: ({ webhook_id, ...body }, call) => call('PATCH', `/webhooks/${webhook_id}`, body),
+    }),
+    rotate_webhook_secret: define({
+      description: 'Give a webhook a new signing secret (returned once); the old one stops.',
+      input: z.object({ webhook_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('POST', `/webhooks/${a.webhook_id}/rotate-secret`),
+    }),
+    list_webhook_deliveries: define({
+      description: 'Recent deliveries of a webhook with status codes and errors.',
+      input: z.object({ webhook_id: uuid, limit: z.number().int().min(1).max(100).default(20) }),
+      readOnly: true,
+      run: ({ webhook_id, ...q }, call) =>
+        call('GET', `/webhooks/${webhook_id}/deliveries${qs(q)}`),
+    }),
+    retry_webhook_delivery: define({
+      description: 'Send a webhook delivery again.',
+      input: z.object({ webhook_id: uuid, delivery_id: uuid }),
+      run: (a, call) => call('POST', `/webhooks/${a.webhook_id}/deliveries/${a.delivery_id}/retry`),
+    }),
     ...audienceTools(),
   }
 }
@@ -1044,6 +1367,129 @@ function audienceTools() {
       run: ({ broadcast_id, ...rest }, call) =>
         call('POST', `/broadcasts/${broadcast_id}/send`, rest),
     }),
+    get_contact: define({
+      description: 'One contact (by id or email) with its properties.',
+      input: z.object({ contact: z.string().max(320) }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/contacts/${encodeURIComponent(a.contact)}`),
+    }),
+    import_contacts: define({
+      description:
+        'Add many contacts at once (objects with email, first_name, last_name, language, ' +
+        'unsubscribed and any other property). on_conflict: update (default) or skip.',
+      input: z.object({
+        contacts: z.array(z.record(z.string(), z.unknown())).min(1).max(10_000),
+        on_conflict: z.enum(['update', 'skip']).optional(),
+      }),
+      run: (a, call) => call('POST', '/contacts/import', a),
+    }),
+    export_contacts: define({
+      description: 'All contacts of the app as JSON.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/contacts/export?format=json'),
+    }),
+    get_contact_topics: define({
+      description: 'Which topics a contact is subscribed to.',
+      input: z.object({ contact: z.string().max(320) }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/contacts/${encodeURIComponent(a.contact)}/topics`),
+    }),
+    set_contact_topics: define({
+      description: 'Subscribe a contact to topics or unsubscribe it ({ id, subscribed }).',
+      input: z.object({
+        contact: z.string().max(320),
+        topics: z
+          .array(z.object({ id: uuid, subscribed: z.boolean() }))
+          .min(1)
+          .max(50),
+      }),
+      run: (a, call) =>
+        call('PATCH', `/contacts/${encodeURIComponent(a.contact)}/topics`, { topics: a.topics }),
+    }),
+    update_topic: define({
+      description: 'Change a topic: name, description, default_subscription, visible.',
+      input: z.object({ topic_id: uuid }).extend(updateTopicSchema.shape),
+      run: ({ topic_id, ...body }, call) => call('PATCH', `/topics/${topic_id}`, body),
+    }),
+    delete_topic: define({
+      description: 'Delete a topic (subscriptions to it are dropped).',
+      input: z.object({ topic_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/topics/${a.topic_id}`),
+    }),
+    update_segment: define({
+      description: 'Change a segment: name, description, filter.',
+      input: z.object({ segment_id: uuid }).extend(updateSegmentSchema.shape),
+      run: ({ segment_id, ...body }, call) => call('PATCH', `/segments/${segment_id}`, body),
+    }),
+    delete_segment: define({
+      description: 'Delete a segment (its contacts stay).',
+      input: z.object({ segment_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/segments/${a.segment_id}`),
+    }),
+    list_segment_contacts: define({
+      description: 'Contacts in a segment.',
+      input: z.object({
+        segment_id: uuid,
+        limit: z.number().int().min(1).max(100).default(50),
+        cursor: z.string().max(200).optional(),
+      }),
+      readOnly: true,
+      run: ({ segment_id, ...q }, call) => call('GET', `/segments/${segment_id}/contacts${qs(q)}`),
+    }),
+    add_segment_contacts: define({
+      description: 'Add contacts (ids or emails) to a segment.',
+      input: z.object({
+        segment_id: uuid,
+        contacts: z.array(z.string().min(1).max(320)).min(1).max(1000),
+      }),
+      run: (a, call) =>
+        call('POST', `/segments/${a.segment_id}/contacts`, { contacts: a.contacts }),
+    }),
+    remove_segment_contact: define({
+      description: 'Take a contact (id or email) out of a segment.',
+      input: z.object({ segment_id: uuid, contact: z.string().max(320) }),
+      run: (a, call) =>
+        call('DELETE', `/segments/${a.segment_id}/contacts/${encodeURIComponent(a.contact)}`),
+    }),
+    list_forms: define({
+      description: 'Hosted signup forms of the app with their public URLs.',
+      input: z.object({}),
+      readOnly: true,
+      run: (_a, call) => call('GET', '/forms'),
+    }),
+    create_form: define({
+      description:
+        'Create a hosted signup form (public page /s/<id>): topics and segment to join, ' +
+        'double opt-in mail language and sender, redirect after confirming.',
+      input: createFormSchema,
+      run: (a, call) => call('POST', '/forms', a),
+    }),
+    update_form: define({
+      description: 'Change a signup form (enabled: false takes it offline).',
+      input: z.object({ form_id: uuid }).extend(updateFormSchema.shape),
+      run: ({ form_id, ...body }, call) => call('PATCH', `/forms/${form_id}`, body),
+    }),
+    delete_form: define({
+      description: 'Delete a signup form.',
+      input: z.object({ form_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/forms/${a.form_id}`),
+    }),
+    broadcast_audience: define({
+      description: 'How many contacts a broadcast would reach, with a few examples.',
+      input: z.object({ broadcast_id: uuid }),
+      readOnly: true,
+      run: (a, call) => call('GET', `/broadcasts/${a.broadcast_id}/audience`),
+    }),
+    delete_broadcast: define({
+      description: 'Delete a draft broadcast.',
+      input: z.object({ broadcast_id: uuid }),
+      destructive: true,
+      run: (a, call) => call('DELETE', `/broadcasts/${a.broadcast_id}`),
+    }),
     cancel_broadcast: define({
       description: 'Stop a scheduled or running broadcast; recipients not reached yet are skipped.',
       input: z.object({ broadcast_id: uuid }),
@@ -1059,7 +1505,9 @@ export function registerTools(
   scope: McpScope,
   call: ApiCall,
   grant?: MailboxGrant,
+  reveal?: ToolContext['reveal'],
 ): void {
+  const ctx: ToolContext = { reveal }
   const tools: Record<string, ToolDef<z.ZodObject>> = scope === 'mailbox' && grant
     ? mailboxTools(grant)
     : scope === 'app'
@@ -1079,7 +1527,7 @@ export function registerTools(
           openWorldHint: false,
         },
       },
-      async (args: unknown) => asResult(await t.run(args as Record<string, unknown>, call)),
+      async (args: unknown) => asResult(await t.run(args as Record<string, unknown>, call, ctx)),
     )
   }
 }

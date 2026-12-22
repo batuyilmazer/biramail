@@ -9,6 +9,7 @@ published as-is on the project website.
 | [Install with an AI agent](install-with-ai.md) | A ready prompt and the `--json` steps an agent follows to install and verify a server |
 | [Quickstart](quickstart.md) | Create an app, send your first email, check delivery, receive webhooks |
 | [Migrating from Resend](migrating-from-resend.md) | Use biramail as a drop-in Resend replacement: SDK, webhooks, error codes, differences |
+| [Migrating from Amazon SES](migrating-from-ses.md) | Replace `SendEmailCommand`, SES SMTP and SNS notifications: field mapping, errors, webhooks |
 | [OpenAPI spec](openapi.yaml) | Machine-readable reference of the app API (`/v1`) and the setup endpoints |
 | [Newsletters and templates](newsletters.md) | Stored templates, contacts, topics, segments, signup forms, broadcasts and their webhooks |
 | [React and other frameworks](email-frameworks.md) | Write emails as React, Vue, Svelte, Solid, Astro or Angular components, rendered in your app |

@@ -57,6 +57,30 @@ ${msg}
 </main></body></html>`
 }
 
+/** The one-time page that shows an API key made over MCP (a POST takes it, so link previews cannot). */
+export function revealHtml(opts: {
+  token: string
+  label?: string
+  secret?: string
+  error?: string
+}): string {
+  const body = opts.error
+    ? `<p class="callout err" role="alert">${escapeHtml(opts.error)}</p>`
+    : opts.secret
+      ? `<p class="muted">${t('Copy it now: this page will not show it again.')}</p>
+<label class="field"><span>${escapeHtml(opts.label ?? '')}</span><input readonly value="${escapeHtml(opts.secret)}" autofocus></label>`
+      : `<p class="muted">${t('An AI assistant created this API key for you. It opens once.')}</p>
+<form method="post" action="/console/reveal/${escapeHtml(opts.token)}">
+<button type="submit" class="btn primary">${t('Show the key')}</button></form>`
+  return `${head(`${brandName()} · API key`)}
+<body class="login"><main class="login-col">
+<div class="brand"><b>${svg('mail')}</b>${escapeHtml(brandName())}</div>
+<div class="card login-card"><h1>API key${opts.label && !opts.secret ? ` · ${escapeHtml(opts.label)}` : ''}</h1>
+${body}
+<p><a href="/console">${t('Open the console')}</a></p></div>
+</main></body></html>`
+}
+
 export const panelHtml = () => `${head(brandName())}
 <body class="shell" data-brand="${escapeHtml(brandName())}" data-lang="${language()}" data-product="${PRODUCT}" data-sdk="${SDK_PACKAGE}">
 <aside>

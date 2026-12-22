@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { Db } from '../../db/client.js'
 import { type App, apiKeys, emailEvents, mailAccounts } from '../../db/schema.js'
 import { baseDomain } from '../../lib/base-domain.js'
+import { probeSubdomain } from '../../lib/dns-check.js'
 import { notFound } from '../../lib/errors.js'
 import { featurePatchSchema } from '../../lib/features.js'
 import { permissions, presets } from '../../lib/scopes.js'
@@ -13,6 +14,7 @@ import { dkimTxt, signingKey } from '../../outbound/dkim.js'
 import { countRecipientsLast24h } from '../../outbound/queue.js'
 import { serializeAccount } from '../../services/accounts.js'
 import { type AppService, serializeApp, serializeKey } from '../../services/apps.js'
+import { type DomainResolver, systemResolver } from '../../services/domains.js'
 import type { AppEnv } from '../../types.js'
 
 const nameSchema = z.string().trim().min(1).max(100)
@@ -101,7 +103,12 @@ export async function appUsage(db: Db, app: App) {
  * `<slug>.<base>` apps are signed with the base key (d=<base>) and inherit the base domain's
  * DMARC; a wildcard MX + SPF on `*.<base>` covers every such app at once.
  */
-export async function appDnsRecords(db: Db, app: App, mxHost: string) {
+export async function appDnsRecords(
+  db: Db,
+  app: App,
+  mxHost: string,
+  resolver: DomainResolver = systemResolver,
+) {
   const d = app.mailDomain
   const key = await signingKey(db, app, d)
   const base = baseDomain()
@@ -117,8 +124,11 @@ export async function appDnsRecords(db: Db, app: App, mxHost: string) {
       value: 'v=DMARC1; p=none; adkim=s; aspf=r',
     })
   }
+  const onBase = Boolean(base && d !== base && d.endsWith(`.${base}`))
   return {
     records,
+    /** Live DNS of a <slug>.<base> domain: whether the wildcard really covers it. */
+    live: onBase ? await probeSubdomain(d, mxHost, resolver) : null,
     wildcard:
       base && d !== base && d.endsWith(`.${base}`)
         ? [
@@ -129,7 +139,12 @@ export async function appDnsRecords(db: Db, app: App, mxHost: string) {
   }
 }
 
-export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
+export function adminAppRoutes(
+  apps: AppService,
+  db: Db,
+  mxHost: string,
+  resolver: DomainResolver = systemResolver,
+) {
   const id = (raw: string | undefined) => parseWith(IdParam, raw)
 
   return (
@@ -200,7 +215,7 @@ export function adminAppRoutes(apps: AppService, db: Db, mxHost: string) {
         c.json(await appUsage(db, await apps.get(id(c.req.param('id'))))),
       )
       .get('/:id/dns', async (c) =>
-        c.json(await appDnsRecords(db, await apps.get(id(c.req.param('id'))), mxHost)),
+        c.json(await appDnsRecords(db, await apps.get(id(c.req.param('id'))), mxHost, resolver)),
       )
       .post('/:id/keys', async (c) => {
         const body = await parseBody(c, CreateKeyBody)

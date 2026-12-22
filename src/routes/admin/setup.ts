@@ -1,12 +1,14 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { baseDomain } from '../../lib/base-domain.js'
+import { probeSubdomain } from '../../lib/dns-check.js'
 import { APP_FEATURES } from '../../lib/features.js'
 import { localPartSchema } from '../../lib/local-part.js'
 import { appSlugSchema } from '../../lib/slug.js'
 import { parseBody, parseWith } from '../../lib/validation.js'
 import type { AppService } from '../../services/apps.js'
 import type { BaseAddressService } from '../../services/base-addresses.js'
+import type { DomainResolver } from '../../services/domains.js'
 import {
   DEFAULT_DAILY_SEND_LIMIT,
   type SetupService,
@@ -23,6 +25,7 @@ export function adminSetupRoutes(
   setup: SetupService,
   apps: AppService,
   addresses: BaseAddressService,
+  dns?: { mxHost: string; resolver: DomainResolver },
 ) {
   return new Hono<AppEnv>()
     .get('/options', (c) =>
@@ -51,6 +54,7 @@ export function adminSetupRoutes(
         valid: true,
         available: await apps.slugAvailable(slug),
         mail_domain: sub,
+        dns: sub && dns ? await probeSubdomain(sub, dns.mxHost, dns.resolver) : null,
       })
     })
     .get('/address', async (c) => {

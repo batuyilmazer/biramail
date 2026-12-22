@@ -1,4 +1,10 @@
-import { resolveMx as dnsResolveMx, resolveTxt as dnsResolveTxt } from 'node:dns/promises'
+import {
+  resolve4 as dnsResolve4,
+  resolve6 as dnsResolve6,
+  resolveCname as dnsResolveCname,
+  resolveMx as dnsResolveMx,
+  resolveTxt as dnsResolveTxt,
+} from 'node:dns/promises'
 import { and, asc, count, eq, isNotNull, like } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
@@ -19,11 +25,21 @@ import { dkimTxt, ensureDkimKey } from '../outbound/dkim.js'
 export interface DomainResolver {
   resolveTxt(name: string): Promise<string[][]>
   resolveMx(name: string): Promise<{ exchange: string; priority: number }[]>
+  /** A, AAAA and CNAME values of a name (optional: only for the sub-domain check). */
+  resolveAddresses?(name: string): Promise<string[]>
 }
 
 export const systemResolver: DomainResolver = {
   resolveTxt: dnsResolveTxt,
   resolveMx: dnsResolveMx,
+  resolveAddresses: async (name) => {
+    const all = await Promise.allSettled([
+      dnsResolve4(name),
+      dnsResolve6(name),
+      dnsResolveCname(name),
+    ])
+    return all.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+  },
 }
 
 const DOMAIN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
