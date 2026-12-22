@@ -149,6 +149,13 @@ DNS kaydı gerekmez, bir kerelik joker kayıtlar yeter: `*.bira.pizza MX 10 mail
 `*.bira.pizza TXT "v=spf1 mx ~all"` (`GET /admin/apps/:id/dns` içinde `wildcard`). Joker kayıtlar
 yalnızca kendi kaydı olmayan adlara uygulanır; `webmail` gibi mevcut adlar slug olarak saklıdır.
 
+**Dikkat:** slug'ın adında zaten bir A/AAAA/CNAME kaydı varsa (örneğin uygulamanın web sitesi
+`yilbasikovani.bira.pizza`'da çalışıyorsa) joker MX/SPF o ada uygulanmaz. Gönderim yine çalışır
+(DKIM `d=bira.pizza`) ama cevaplar ve geri dönen mailler gelmez. `GET /admin/apps/:id/dns` içindeki
+`live` (ve `/admin/setup/slug` içindeki `dns`) bunu canlı DNS'ten okur; panelin kurulum sihirbazı ve
+Alan adları sayfası uyarır. Çözüm: o ad için `MX 10 mail.bira.pizza` + `TXT "v=spf1 mx ~all"`
+eklemek ya da app'e `base_domain_access` verip `@bira.pizza` adresi ayırmak ve oradan göndermek.
+
 `MAIL_BASE_DOMAIN` ya da `BASE_DOMAIN_APP` değişirse servis açılışta app'leri yeni alan adlarına,
 eski birincil alan adındaki hesapları da yeni adreslerine taşır; eski ad için takma ad kalmaz. Yeni
 adresi başka bir hesap kullanıyorsa o hesap yerinde kalır ve loglanır.
@@ -530,7 +537,7 @@ HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları
 
 | Anahtar | Kapsam | Araçlar (örnek) |
 | --- | --- | --- |
-| `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app`, anahtar/alan adı/adres/webhook, `search_logs`, `overview`, `outbound_queue`, `pause_sending`, `create_pass`, `update_pass` |
+| `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app` (`status: active` askıdaki app'i açar), `get_app_usage`, anahtar/alan adı/adres/webhook, `search_logs`, `log_stats`, `overview`, `outbound_queue`, `retry_outbound`, `cancel_outbound`, `list_suppressions`, `delete_suppression`, `check_blocklists`, `dmarc_reports`, `tls_reports`, `list_all_accounts`, `set_account_quota`, `pause_sending`, `create_pass`, `get_pass`, `update_pass` |
 | `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
 | `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mail araçları (aşağıda), alan adları, webhook'lar, magic link, davet kodu, adresler, kişiler, konular, segmentler, bültenler (`send_broadcast` yıkıcı işaretli) |
 | `bmo_...` tek kutu izni | tek posta kutusu | `get_mailbox` ve o kutunun mail araçları |
@@ -540,6 +547,13 @@ ayarları ve yönlendirme (`update_account`), silmeler (`delete_account`, `delet
 `delete_domain`, `release_address`), şablonlar, kişiler, konular, segmentler, bültenler, davet
 kodları; admin ayrıca `get_warmup` / `update_warmup`. Mail okuma ve gönderme bu bağlantılarda
 bilerek yoktur (karar A2): AI'nın mail okuması için tek uygulama ya da tek kutu izni gerekir.
+
+`create_api_key` ve `setup_app` anahtar yetkisini seçer (`access: send | read | full` ya da tam
+`permissions` listesi). Yeni anahtar varsayılan olarak sohbete düşmez (`deliver: "link"`): sonuçta
+`api_key.reveal_url` gelir; konsolda o anahtarı üreten yönetici ya da misafir oturumuyla, 10 dakika
+içinde, bir kez açılır (anahtar yalnız bellekte tutulur, yeniden başlatmada link düşer). AI anahtarı
+koda/sunucuya kendisi yazacaksa `deliver: "chat"` ister. Kod ve `.env` satırlarında anahtarın yerinde
+`BIRAMAIL_KEY_FROM_LINK` yazar.
 
 Her araç servisin kendi HTTP API'sini o kimlikle çağırır; MCP yeni bir yetki getirmez. Silme ve iptal
 araçları `destructiveHint` ile işaretlidir. Kaynak `biramail://guide` kısa geliştirici rehberi,

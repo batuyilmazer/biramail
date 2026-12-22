@@ -9,6 +9,7 @@ import type { Logger } from '../lib/logger.js'
 import { INTERNAL_APP } from '../middleware/auth.js'
 import type { AppService } from '../services/apps.js'
 import { isPassToken, type PassTokenService } from '../services/pass-tokens.js'
+import type { SecretReveals } from '../services/secret-reveals.js'
 import { developerGuide, GUIDE_URI, setupPrompt } from './guide.js'
 import { type ApiCall, type MailboxGrant, type McpScope, registerTools } from './tools.js'
 
@@ -38,6 +39,8 @@ function bearerToken(header: string | undefined): string | null {
  * can do exactly what the panel and the API allow it, nothing more.
  */
 export function mcpRoutes(deps: {
+  /** One-time console links for API keys made over MCP. */
+  reveals?: SecretReveals
   adminToken: string
   apps: AppService
   passTokens: PassTokenService
@@ -120,7 +123,18 @@ export function mcpRoutes(deps: {
             `Read ${GUIDE_URI} for the API.`,
         },
       )
-      registerTools(server, id.scope, callerFor(id), id.mailbox)
+      const reveals = deps.reveals
+      const reveal =
+        reveals && (id.scope === 'admin' || id.scope === 'guest')
+          ? (secret: string, label: string) => {
+              const owner =
+                id.scope === 'admin'
+                  ? ({ role: 'admin' } as const)
+                  : ({ role: 'guest', passId: id.subject as string } as const)
+              return `${deps.apiUrl}/console/reveal/${reveals.stash(secret, label, owner)}`
+            }
+          : undefined
+      registerTools(server, id.scope, callerFor(id), id.mailbox, reveal)
       server.registerResource(
         'guide',
         GUIDE_URI,

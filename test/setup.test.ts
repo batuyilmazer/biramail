@@ -21,12 +21,13 @@ describe('admin setup wizard API', () => {
     const options = await (await t.admin('GET', '/admin/setup/options')).json()
     expect(options).toMatchObject({ base_domain: BASE, features: APP_FEATURES })
     const free = await (await t.admin('GET', '/admin/setup/slug?slug=shop')).json()
-    expect(free).toEqual({
+    expect(free).toMatchObject({
       slug: 'shop',
       valid: true,
       available: true,
       mail_domain: `shop.${BASE}`,
     })
+    expect(free.dns).toHaveProperty('own_records')
     await t.admin('POST', '/admin/apps', { slug: 'shop', name: 'Shop' })
     const taken = await (await t.admin('GET', '/admin/setup/slug?slug=shop')).json()
     expect(taken.available).toBe(false)

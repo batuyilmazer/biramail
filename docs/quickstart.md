@@ -34,7 +34,9 @@ curl -X POST https://api.example.com/admin/setup \
 [MCP](mcp.md)) and ask it to set up an app. It calls the `setup_app` tool.
 
 Each way returns an API key like `bm_OymdD9ke_zs7oWOw...`. It is shown **only once**, so store it
-now, for example in your app's `.env`:
+now. (Over MCP the key does not appear in the chat by default: the tool returns a one-time console
+link that opens it for you; see [MCP](mcp.md#api-keys).) Store it, for example in your app's
+`.env`:
 
 ```sh
 BIRAMAIL_API_KEY=bm_...
@@ -49,6 +51,27 @@ curl https://api.example.com/v1/app -H "Authorization: Bearer $BIRAMAIL_API_KEY"
 
 The response includes `mail_domain` (for example `shop.example.com`): you can send from any
 address on it.
+
+### When the wildcard does not cover your app
+
+The server publishes one wildcard record set for all apps (`*.example.com` MX and SPF), so a new
+app needs no DNS changes. DNS has one exception: a wildcard does not apply to a name that has
+**any record of its own**. If `shop.example.com` already has an A, AAAA or CNAME record (for
+example because the app's website runs there), it gets no MX or SPF from the wildcard:
+
+- sending still works (mail is DKIM-signed for `example.com`), but replies and bounces to
+  `@shop.example.com` do not reach the server, and some receivers trust the mail less;
+- the console's setup wizard and the app's Domains page warn about it, `GET /admin/apps/:id/dns`
+  (and the MCP `get_dns_records` tool) shows it under `live`, and `check_slug` under `dns`.
+
+Fix it in one of two ways:
+
+1. Add the records for that one name: `shop.example.com MX 10 <the server's mail host>` and
+   `shop.example.com TXT "v=spf1 mx ~all"`. The DNS view lists the exact values.
+2. Send from a shared address instead: the operator turns on base domain access for the app
+   (`base_domain_access`), the app claims an address (`POST /v1/addresses { "local_part": "shop" }`)
+   and sends from `shop@example.com`. Mail to a claimed address has no mailbox behind it unless
+   you open one.
 
 ## 2. Send an email
 

@@ -417,7 +417,7 @@ async function pageSetup() {
       if (!slug.isConnected || !value) { status.replaceChildren(); return }
       const r = await api('GET', '/setup/slug?slug=' + encodeURIComponent(value), undefined, true).catch(() => null)
       if (!r || value !== slug.value) return
-      status.replaceChildren(!r.valid ? h('span', { class: 'error' }, r.message || t('Invalid slug')) : r.available ? h('span', { class: 'ok' }, tf('Free. Addresses look like info@{domain}', { domain: r.mail_domain })) : h('span', { class: 'error' }, t('This slug is taken')))
+      status.replaceChildren(!r.valid ? h('span', { class: 'error' }, r.message || t('Invalid slug')) : r.available ? h('span', {}, h('span', { class: 'ok' }, tf('Free. Addresses look like info@{domain}', { domain: r.mail_domain })), r.dns && r.dns.own_records && !r.dns.receives ? h('span', { class: 'error' }, ' ' + tf('{domain} already has its own DNS record (for example a website), so mail to it will not reach the app until you add MX and SPF for it, or send from a claimed @{base} address.', { domain: r.mail_domain, base })) : null) : h('span', { class: 'error' }, t('This slug is taken')))
     }, 250)
     name.addEventListener('input', () => { if (!edited) { slug.value = slugify(name.value); check() } })
     slug.addEventListener('input', () => { edited = true; check() })

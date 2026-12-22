@@ -375,6 +375,9 @@ async function pageDomains(a) {
       ? localList([t('Domain'), t('Status'), t('Added'), ''], domains.map((d) => tr([mainCell(d.domain, '', appPath(a, 'domains', d.id)),
         d.status === 'verified' ? badge('verified', 'ok') : badge('DNS records missing', 'warn'), when(d.created_at), rowActions(icon('right'))], appPath(a, 'domains', d.id))))
       : h('div', { class: 'card' }, empty('domains', t('Send from your own domain'), tf('The app already works with {domain}. Add your own domain to use its name in addresses.', { domain: a.mail_domain }), btn(t('Add domain'), 'primary', add, { icon: 'plus' })))),
+    dns.live && !dns.live.receives && callout('warn', t('Mail to this domain does not reach the app yet'), dns.live.own_records
+      ? tf('{domain} has its own DNS record (for example a website), so the wildcard MX/SPF does not cover it. Sending works, but replies and bounces do not reach the app. Add MX {mx} and TXT "v=spf1 mx ~all" for {domain}, or send from a claimed @{base} address.', { domain: a.mail_domain, mx: (dns.records.find((r) => r.type === 'MX') || {}).value || '', base: a.base_domain || '' })
+      : t('No MX record points to this server yet. Publish the wildcard records below.')),
     h('section', { class: 'card flush' }, sectionHead(a.mail_domain, t('The app’s built-in domain. These are the DNS records it needs.')), dnsTable(dns)),
   )
 }

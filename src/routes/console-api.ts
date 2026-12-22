@@ -6,6 +6,7 @@ import { ADMIN_UI_HEADER, GUEST_COOKIE, type GuestSessions } from '../admin/sess
 import type { Db } from '../db/client.js'
 import type { App, Pass } from '../db/schema.js'
 import { baseDomain } from '../lib/base-domain.js'
+import { probeSubdomain } from '../lib/dns-check.js'
 import { ApiError, notFound, unauthorized } from '../lib/errors.js'
 import { APP_FEATURES, featurePatchSchema } from '../lib/features.js'
 import { localPartSchema } from '../lib/local-part.js'
@@ -15,6 +16,7 @@ import { parseBody, parseWith } from '../lib/validation.js'
 import { LogQuerySchema, queryLogs } from '../logs/query.js'
 import { type AppService, serializeApp, serializeKey } from '../services/apps.js'
 import type { BaseAddressService } from '../services/base-addresses.js'
+import { type DomainResolver, systemResolver } from '../services/domains.js'
 import { type OAuthService, serializeGrant } from '../services/oauth.js'
 import { type PassTokenService, serializePassToken } from '../services/pass-tokens.js'
 import {
@@ -65,6 +67,7 @@ export function consoleApiRoutes(deps: {
   passTokens: PassTokenService
   oauth: OAuthService
   mxHost: string
+  resolver?: DomainResolver
   /** The tenant routers (accounts, messages, domains, webhooks, addresses), by path. */
   tenant: [string, Hono<AppEnv>][]
 }) {
@@ -129,6 +132,7 @@ export function consoleApiRoutes(deps: {
       valid: true,
       available: await apps.slugAvailable(slug),
       mail_domain: sub,
+      dns: sub ? await probeSubdomain(sub, deps.mxHost, deps.resolver ?? systemResolver) : null,
     })
   })
   router.get('/setup/address', async (c) => {
@@ -193,7 +197,14 @@ export function consoleApiRoutes(deps: {
     c.json(await appUsage(db, await ownApp(c.get('pass'), c.req.param('id')))),
   )
   router.get('/apps/:id/dns', async (c) =>
-    c.json(await appDnsRecords(db, await ownApp(c.get('pass'), c.req.param('id')), deps.mxHost)),
+    c.json(
+      await appDnsRecords(
+        db,
+        await ownApp(c.get('pass'), c.req.param('id')),
+        deps.mxHost,
+        deps.resolver,
+      ),
+    ),
   )
   router.post('/apps/:id/keys', async (c) => {
     const app = await ownApp(c.get('pass'), c.req.param('id'))
