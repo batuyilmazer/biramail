@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt } from 'drizzle-orm'
+import { and, asc, count, eq, gt, isNull } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import {
   type App,
@@ -7,6 +7,7 @@ import {
   domainCatchAll,
   type MailAccount,
   mailAccounts,
+  oauthGrants,
 } from '../db/schema.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { randomBase62 } from '../lib/crypto.js'
@@ -173,13 +174,29 @@ export class AccountService {
       set.forwardTo = to
       set.forwardKeepCopy = patch.forwarding?.keepCopy ?? true
     }
-    const [row] = await this.db
-      .update(mailAccounts)
-      .set(set)
-      .where(and(eq(mailAccounts.id, id), eq(mailAccounts.appId, app.id)))
-      .returning()
-    if (!row) throw notFound('Account')
-    return row
+    return this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(mailAccounts)
+        .set(set)
+        .where(and(eq(mailAccounts.id, id), eq(mailAccounts.appId, app.id)))
+        .returning()
+      if (!row) throw notFound('Account')
+      // Connections granted with the old password end with it. Those an admin or a guest gave
+      // from the console did not use the password and stay.
+      if (patch.password !== undefined) {
+        await tx
+          .update(oauthGrants)
+          .set({ revokedAt: new Date() })
+          .where(
+            and(
+              eq(oauthGrants.accountId, id),
+              eq(oauthGrants.role, 'mailbox'),
+              isNull(oauthGrants.revokedAt),
+            ),
+          )
+      }
+      return row
+    })
   }
 
   /** See `findForDelivery`. Not tenant-scoped: used by the MX, which serves every app. */
