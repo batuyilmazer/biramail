@@ -105,7 +105,7 @@ services:
 
   # Bayes statistics, fuzzy hashes and reputation for Rspamd.
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     command: redis-server --save 300 10 --maxmemory 200mb --maxmemory-policy allkeys-lru
