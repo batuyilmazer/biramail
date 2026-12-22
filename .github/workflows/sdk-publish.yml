@@ -8,6 +8,8 @@ name: Publish SDK
 # GitHub Actions, repository batuyilmazer/biramail, workflow sdk-publish.yml.
 on:
   push:
+    branches: [main]
+    paths: ["sdk/**"]
     tags: ["sdk-v*"]
   workflow_dispatch:
 
