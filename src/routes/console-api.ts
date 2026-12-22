@@ -74,7 +74,7 @@ export function consoleApiRoutes(deps: {
   const { db, guestSessions, passes, apps, setup, addresses } = deps
 
   const guestAuth = createMiddleware<GuestEnv>(async (c, next) => {
-    const passId = guestSessions.verify(getCookie(c, GUEST_COOKIE))
+    const passId = await guestSessions.verify(getCookie(c, GUEST_COOKIE))
     if (!passId || c.req.header(ADMIN_UI_HEADER) !== '1') throw unauthorized()
     const pass = await passes.get(passId).catch(() => null)
     if (!pass || !passUsable(pass)) throw unauthorized('This pass is not active')

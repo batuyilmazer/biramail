@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PANEL_JS } from '../src/admin/assets.js'
-import { AdminSessions } from '../src/admin/session.js'
+import { AdminSessions, GuestSessions, SessionRevocations } from '../src/admin/session.js'
 import {
   emailEvents,
   outboundMessages,
@@ -96,16 +96,29 @@ describe('admin panel', () => {
 
     const out = await t.app.request('/console/logout', { method: 'POST', headers: { cookie } })
     expect(out.headers.get('set-cookie')).toMatch(/Max-Age=0/)
+    // A copy of the cookie is dead too, while another login goes on.
+    const reuse = (c: string) =>
+      t.app.request('/admin/apps', { headers: { cookie: c, 'x-biramail-ui': '1' } })
+    const other = cookieOf(await login(ADMIN_TOKEN))
+    expect((await reuse(cookie)).status).toBe(401)
+    expect((await reuse(other)).status).toBe(200)
   })
 
-  it('rejects expired and forged sessions', () => {
-    const s = new AdminSessions(ADMIN_TOKEN)
+  it('rejects expired and forged sessions', async () => {
+    const revocations = new SessionRevocations(t.db)
+    const s = new AdminSessions(ADMIN_TOKEN, revocations)
     const v = s.issue(Date.now() - 13 * 3600_000)
-    expect(s.verify(v)).toBe(false)
-    expect(s.verify(s.issue())).toBe(true)
-    expect(new AdminSessions('x'.repeat(40)).verify(s.issue())).toBe(false)
-    expect(s.verify('9999999999.forged')).toBe(false)
-    expect(s.verify(undefined)).toBe(false)
+    expect(await s.verify(v)).toBe(false)
+    expect(await s.verify(s.issue())).toBe(true)
+    const otherToken = new AdminSessions('x'.repeat(40), revocations)
+    expect(await otherToken.verify(s.issue())).toBe(false)
+    expect(await s.verify('9999999999.forged')).toBe(false)
+    expect(await s.verify('admin.9999999999.nonce.forged')).toBe(false)
+    expect(await s.verify(undefined)).toBe(false)
+    // A guest session is not an admin one, even for a pass called "admin".
+    const guest = new GuestSessions(ADMIN_TOKEN, revocations)
+    expect(await s.verify(guest.issue('admin'))).toBe(false)
+    expect(await guest.verify(guest.issue('p1'))).toBe('p1')
   })
 
   it('limits failed logins per IP', async () => {
