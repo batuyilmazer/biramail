@@ -302,6 +302,13 @@
       "when": 1797889290080,
       "tag": "0042_caldav_carddav",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797902654231,
+      "tag": "0043_console_sessions",
+      "breakpoints": true
     }
   ]
 }

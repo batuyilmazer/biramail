@@ -244,8 +244,8 @@ export function consoleOAuthRoutes(deps: {
   type Who = { role: 'admin' } | { role: 'guest'; pass: Pass }
 
   const who = async (c: Context): Promise<Who | null> => {
-    if (deps.adminSessions.verify(getCookie(c, ADMIN_COOKIE))) return { role: 'admin' }
-    const passId = deps.guestSessions.verify(getCookie(c, GUEST_COOKIE))
+    if (await deps.adminSessions.verify(getCookie(c, ADMIN_COOKIE))) return { role: 'admin' }
+    const passId = await deps.guestSessions.verify(getCookie(c, GUEST_COOKIE))
     if (!passId) return null
     const pass = await deps.passes.get(passId).catch(() => null)
     return pass && passUsable(pass) ? { role: 'guest', pass } : null

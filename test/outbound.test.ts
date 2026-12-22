@@ -1,4 +1,4 @@
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, createServer } from 'node:net'
 import { eq } from 'drizzle-orm'
 import { dkimVerify } from 'mailauth'
 import { SMTPServer } from 'smtp-server'
@@ -7,6 +7,7 @@ import { type App, apps, emailEvents, outboundRecipients, suppressions } from '.
 import { silentLogger } from '../src/lib/logger.js'
 import { NoMxError } from '../src/outbound/mx.js'
 import { OutboundQueue } from '../src/outbound/queue.js'
+import { deliverToHost } from '../src/outbound/smtp-client.js'
 import { DeliveryWorker, MAX_QUEUE_AGE_MS } from '../src/outbound/worker.js'
 import { MessageStore } from '../src/services/messages.js'
 import { setupTestApp } from './helpers.js'
@@ -266,6 +267,29 @@ describe('outbound delivery', () => {
     await s.send(['one@example.com'])
     await Promise.all([worker().tick(), worker().tick()])
     expect(received).toHaveLength(1)
+  })
+})
+
+describe('deliverToHost', () => {
+  it('does not connect to private addresses when only public ones are allowed', async () => {
+    let connections = 0
+    const server = createServer(() => connections++)
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const { port } = server.address() as AddressInfo
+    for (const host of ['127.0.0.1', 'localhost', '169.254.169.254', '::1']) {
+      const [r] = await deliverToHost({
+        host,
+        port,
+        helo: 'mx.example.test',
+        mailFrom: 'a@example.test',
+        recipients: ['b@example.com'],
+        raw: Buffer.from('x'),
+        publicOnly: true,
+      })
+      expect(r).toMatchObject({ outcome: 'temp', response: expect.stringMatching(/private/) })
+    }
+    expect(connections).toBe(0)
+    await new Promise<void>((r) => server.close(() => r()))
   })
 })
 

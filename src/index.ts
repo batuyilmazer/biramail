@@ -5,6 +5,8 @@ import { OpsAlerter } from './alerts/alerter.js'
 import { type AppDeps, createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { createDb } from './db/client.js'
+import { encryptStoredSecrets } from './db/encrypt-stored.js'
+import { setDataKey } from './db/encrypted.js'
 import { runMigrations } from './db/migrate.js'
 import { arcSealer } from './forwarding/arc.js'
 import { Forwarder } from './forwarding/forwarder.js'
@@ -57,6 +59,8 @@ const { db, listen, close } = createDb(config.DATABASE_URL)
 const blobs = new FsBlobStore(config.BLOB_DIR)
 
 await runMigrations(db)
+setDataKey(config.DATA_ENCRYPTION_KEY)
+const encrypted = await encryptStoredSecrets(db, Boolean(config.DATA_ENCRYPTION_KEY))
 setBaseDomain(config.MAIL_BASE_DOMAIN)
 setBrandName(config.BRAND_NAME)
 setLanguage(config.DEFAULT_LANGUAGE)
@@ -66,6 +70,7 @@ const logSink = config.LOG_STORE
   : undefined
 logSink?.start()
 const logger = logSink ? teeLogger(stdoutLogger, logSink) : stdoutLogger
+if (encrypted > 0) logger.info('stored secrets encrypted', { rows: encrypted })
 
 // Follow MAIL_BASE_DOMAIN / BASE_DOMAIN_APP changes: move apps and their accounts.
 await new AppService(db, config.MAIL_BASE_DOMAIN, config.BASE_DOMAIN_APP).reconcileDomains(logger)
@@ -166,7 +171,10 @@ const server = serve(
 
 const store = new MessageStore(db, blobs)
 const srs = new Srs(
-  config.SRS_SECRET ?? createHmac('sha256', config.ADMIN_TOKEN).update('srs').digest('hex'),
+  config.SRS_SECRET ??
+    createHmac('sha256', config.LINK_SECRET ?? config.ADMIN_TOKEN)
+      .update('srs')
+      .digest('hex'),
 )
 const inboundQueue = new OutboundQueue(db, blobs, outboundScan)
 const forwarder = new Forwarder(
@@ -330,6 +338,7 @@ const worker = config.OUTBOUND_ENABLED
       port: config.OUTBOUND_PORT,
       concurrency: config.OUTBOUND_CONCURRENCY,
       ipv4Only: config.OUTBOUND_IPV4_ONLY,
+      publicOnly: !config.OUTBOUND_ALLOW_PRIVATE,
       alerter,
       mtaSts: { resolver: new MtaStsResolver(), enforce: config.OUTBOUND_MTA_STS },
       throttle,

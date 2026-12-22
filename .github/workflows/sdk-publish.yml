@@ -1,7 +1,9 @@
 name: Publish SDK
 
-# Publishes sdk/ to npm as `biramail` when a tag sdk-v<version> is pushed.
-# Uses npm trusted publishing (OIDC): no npm token is stored in the repository.
+# Publishes sdk/ to npm as `biramail`: on every release (push to main) that brings an SDK
+# version not yet on npm, or when a tag sdk-v<version> is pushed. CI refuses a release PR that
+# changes the SDK without bumping sdk/package.json, so each release that changes the SDK ships
+# a new npm version. Uses npm trusted publishing (OIDC): no npm token is stored in the repo.
 # One-time setup on npmjs.com: package `biramail` > Settings > Trusted publisher >
 # GitHub Actions, repository batuyilmazer/biramail, workflow sdk-publish.yml.
 on:
@@ -21,8 +23,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org

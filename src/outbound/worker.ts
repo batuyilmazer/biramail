@@ -50,6 +50,8 @@ export interface WorkerOptions {
   throttle?: Throttle
   /** Connect over IPv4 only (warm-up builds reputation on one address). */
   ipv4Only?: boolean
+  /** Refuse MX hosts on private addresses. Default false. */
+  publicOnly?: boolean
   /** Operator alerts (reputation blocks). */
   alerter?: Alerter
   /** Recipient domains' MTA-STS policies. Unset: TLS stays opportunistic everywhere. */
@@ -83,6 +85,7 @@ export class DeliveryWorker {
       concurrency: 4,
       pollIntervalMs: 2000,
       ipv4Only: false,
+      publicOnly: false,
       ...opts,
     }
   }
@@ -258,6 +261,7 @@ export class DeliveryWorker {
           recipients: group.map((r) => r.address),
           raw,
           ipv4Only: this.o.ipv4Only,
+          publicOnly: this.o.publicOnly,
           requireTls: sts.enforce,
         })
         // A big provider rate-limits or blocks our IP, not one of its hosts: its other MX would

@@ -18,6 +18,7 @@ import { parseMessage } from '../store/parse.js'
 import { dropHeaderFields } from './auth-check.js'
 import { readAll, smtpError } from './inbound.js'
 import { IpLimiter, type IpLimitOptions } from './ip-limits.js'
+import { originatorProblem } from './sender-headers.js'
 
 export interface SubmissionSmtpOptions {
   /** Name in the banner and in our Received header. */
@@ -183,6 +184,8 @@ export function createSubmissionSmtp(opts: SubmissionSmtpOptions): SMTPServer {
             const own = who.account.address
             return callback(smtpError(550, `5.7.1 From header must be <${own}>`))
           }
+          const problem = originatorProblem(received, (a) => isOwnSender(who.account, a))
+          if (problem) return callback(smtpError(550, `5.7.1 ${problem}`))
           const mailFrom = (session.envelope.mailFrom || { address }).address.toLowerCase()
 
           // Submission fixups (RFC 6409 section 8): Date and Message-ID when missing, and

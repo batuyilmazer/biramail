@@ -36,6 +36,18 @@ await mail.templates.create({ name: 'order_shipped', subject: 'On its way', mark
 await mail.emails.send({ from, to, subject: 'Welcome', react: <Welcome name="Jane" /> })
 await mail.templates.push({ name: 'welcome', subject: 'Hi {{first_name}}', react: <Welcome name={v('first_name')} /> })
 
+// Stored mail of an account (feature `mailboxes`)
+const box = mail.mailbox(accountId)
+const { data: inbox } = await box.list({ mailbox: 'inbox', unread: true, q: 'invoice' })
+const { data: msg } = await box.get(inbox!.messages[0]!.id) // text, html, attachments
+await box.update(msg!.message.id, { keywords: ['$seen', '$flagged'] })
+await box.reply(msg!.message.id, { text: 'Thanks!', mode: 'draft' }) // or mode: 'send'
+await box.forward(msg!.message.id, { to: ['ops@example.org'], text: 'FYI' })
+const file = await box.attachment(msg!.message.id, 0) // Uint8Array
+await mail.vacation.set(accountId, { enabled: true, subject: 'Away', textBody: 'Back Monday' })
+await mail.rules.set(accountId, [{ conditions: [{ field: 'subject', op: 'contains', value: 'invoice' }], actions: [{ type: 'move', mailbox: 'Invoices' }] }])
+await mail.webhooks.deliveries(webhookId) // recent deliveries, retryDelivery() to resend
+
 // In your webhook receiver (with the raw body):
 const event = verifyWebhook(rawBody, req.headers, process.env.BIRAMAIL_WEBHOOK_SECRET!)
 ```
@@ -52,9 +64,10 @@ Build from source: `npm run build:sdk` in the repository root (output in `sdk/di
 
 ## Releasing
 
-Bump `version` in `sdk/package.json`, merge it, then push a tag `sdk-v<version>` (for example
-`sdk-v0.2.0`). The `Publish SDK` workflow builds the package and publishes it to npm with
-provenance through npm trusted publishing (no token stored in the repository).
+Bump `version` in `sdk/package.json` in the same PR that changes the SDK. When a release
+reaches `main`, the `Publish SDK` workflow publishes that version to npm with provenance
+through npm trusted publishing (no token in the repository). A release PR that changes the SDK
+without a version bump fails CI. A tag `sdk-v<version>` publishes by hand.
 
 ## License
 

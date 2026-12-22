@@ -266,4 +266,30 @@ describe('mailbox grants', () => {
     await t.request('DELETE', `/v1/accounts/${s.ali.id}`, { token: s.key })
     await expect(client.listTools()).rejects.toThrow()
   })
+
+  it("ends connections made with the old password when it changes, but not the admin's", async () => {
+    const s = await setup()
+    const own = await grant(s, { kind: 'mailbox', address: s.ali.address, password: PASSWORD })
+    const veli = await grant(s, { kind: 'mailbox', address: s.veli.address, password: PASSWORD })
+    const login = await form('/console/login/admin', {
+      token: 'test-admin-token-0123456789abcdefghij',
+    })
+    const admin = await grant(s, { app: `mailbox:${s.ali.id}` }, cookieOf(login))
+    const patch = (body: object) =>
+      t.request('PATCH', `/v1/accounts/${s.ali.id}`, { token: s.key, body })
+
+    expect((await patch({ display_name: 'Ali' })).status).toBe(200)
+    await (own.client as Client).listTools()
+
+    expect((await patch({ password: 'another good password' })).status).toBe(200)
+    await expect((own.client as Client).listTools()).rejects.toThrow()
+    const refreshed = await form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: own.refresh_token ?? '',
+      client_id: s.client_id,
+    })
+    expect(refreshed.status).toBe(400)
+    await (veli.client as Client).listTools()
+    await (admin.client as Client).listTools()
+  })
 })

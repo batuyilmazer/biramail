@@ -166,6 +166,22 @@ describe('MTA-STS and TLS reports', () => {
     expect(foreign.status).toBe(404)
   })
 
+  it('keeps TLS reports about our domains only, a few per minute', async () => {
+    const post = (domain: string, ip: string) =>
+      t.request('POST', '/tlsrpt', {
+        raw: JSON.stringify(report()).replaceAll('mail.example.test', domain),
+        contentType: 'application/tlsrpt+json',
+        headers: { 'x-forwarded-for': ip },
+      })
+    expect((await post('stranger.example', '203.0.113.5')).status).toBe(404)
+    expect(logs.some((l) => l.msg.startsWith('tls report'))).toBe(false)
+    const codes: number[] = []
+    for (let i = 0; i < 31; i++) codes.push((await post('mail.example.test', '203.0.113.6')).status)
+    expect(codes.filter((c) => c === 200)).toHaveLength(30)
+    expect(codes.at(-1)).toBe(429)
+    expect((await post('mail.example.test', '203.0.113.7')).status).toBe(200)
+  })
+
   it('accepts gzip TLS reports over HTTPS and logs failures', async () => {
     const res = await t.request('POST', '/tlsrpt', {
       raw: gzipSync(JSON.stringify(report(2))),

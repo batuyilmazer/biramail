@@ -117,6 +117,13 @@ export function buildInstallFiles(
   const dbPassword = existing.db.get('POSTGRES_PASSWORD') || secret(24)
   const adminToken = existing.app.get('ADMIN_TOKEN') || secret(36)
   const srsSecret = existing.app.get('SRS_SECRET') || secret(24)
+  // An install from before LINK_SECRET signed its links with ADMIN_TOKEN: keep them working.
+  const linkSecret =
+    existing.app.get('LINK_SECRET') || existing.app.get('ADMIN_TOKEN') || secret(36)
+  // Only new installs start encrypted; an existing one turns it on by setting the key itself.
+  const dataKey = existing.app.has('ADMIN_TOKEN')
+    ? existing.app.get('DATA_ENCRYPTION_KEY')
+    : secret(36)
   const warmupStart = existing.app.get('WARMUP_START') || today.toISOString().slice(0, 10)
   const tls = certPaths(r.mailHost)
   const composeFiles = ['docker-compose.yml']
@@ -192,6 +199,8 @@ export function buildInstallFiles(
       keys: [
         ['ADMIN_TOKEN', adminToken],
         ['SRS_SECRET', srsSecret],
+        ['LINK_SECRET', linkSecret],
+        ...(dataKey ? [['DATA_ENCRYPTION_KEY', dataKey] as [string, string]] : []),
         ['DATABASE_URL', `postgres://biramail:${dbPassword}@db:5432/biramail`],
       ],
     },

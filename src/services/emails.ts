@@ -32,6 +32,9 @@ const TAG_PART = /^[A-Za-z0-9_-]{1,256}$/
 /** Headers the composer owns; setting them through `headers` would produce a broken message. */
 const RESERVED_HEADERS = new Set([
   'from',
+  'sender',
+  'resent-from',
+  'resent-sender',
   'to',
   'cc',
   'bcc',

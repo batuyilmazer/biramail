@@ -160,6 +160,8 @@ export interface SafeResponse {
   ok: boolean
   /** The response body (empty when maxBodyBytes is 0). */
   text: string
+  /** The Content-Type header, empty when missing. */
+  contentType: string
 }
 
 /**
@@ -188,7 +190,9 @@ export function safeRequest(rawUrl: string, init: SafeRequestInit = {}): Promise
       },
       (res) => {
         const status = res.statusCode ?? 0
-        const done = (text: string) => resolve({ status, ok: status >= 200 && status < 300, text })
+        const contentType = res.headers['content-type'] ?? ''
+        const done = (text: string) =>
+          resolve({ status, ok: status >= 200 && status < 300, text, contentType })
         if (maxBytes === 0) {
           res.destroy()
           return done('')

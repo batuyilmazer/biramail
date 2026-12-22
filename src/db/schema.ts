@@ -16,6 +16,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import type { MailRule } from '../services/rule-types.js'
+import { encryptedText } from './encrypted.js'
 
 export const appStatus = pgEnum('app_status', ['active', 'suspended'])
 
@@ -395,7 +396,7 @@ export const dkimKeys = pgTable(
     domain: text('domain').notNull(),
     selector: text('selector').notNull(),
     /** PKCS#8 PEM. */
-    privateKey: text('private_key').notNull(),
+    privateKey: encryptedText('private_key').notNull(),
     /** Base64 SubjectPublicKeyInfo, as published in the `p=` tag. */
     publicKey: text('public_key').notNull(),
     active: boolean('active').notNull().default(true),
@@ -548,7 +549,7 @@ export const webhooks = pgTable(
     /** Event types this endpoint receives, e.g. `email.delivered`. */
     events: jsonb('events').$type<string[]>().notNull(),
     /** `whsec_<base64>`; needed in clear text to sign, shown to the app once. */
-    secret: text('secret').notNull(),
+    secret: encryptedText('secret').notNull(),
     enabled: boolean('enabled').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1306,3 +1307,9 @@ export const items = pgTable(
   },
   (t) => [primaryKey({ columns: [t.collection, t.path] }), unique().on(t.collection, t.uid)],
 )
+
+/** Console sessions logged out before their expiry (SHA-256 of the cookie). */
+export const revokedSessions = pgTable('revoked_sessions', {
+  hash: text('hash').primaryKey(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})

@@ -1,4 +1,5 @@
 import { promises as dns } from 'node:dns'
+import { safeRequest } from '../lib/safe-http.js'
 import { parsePolicy, parseStsRecord, type StsPolicy } from '../protocols/mta-sts.js'
 
 export interface MtaStsResolverOptions {
@@ -13,17 +14,15 @@ const MAX_POLICY_BYTES = 64 * 1024
 
 /** HTTPS GET of https://mta-sts.<domain>/.well-known/mta-sts.txt with a verified certificate. */
 async function httpsPolicy(domain: string): Promise<string> {
-  const res = await fetch(`https://mta-sts.${domain}/.well-known/mta-sts.txt`, {
-    redirect: 'error',
+  // The domain is the recipient's, so the host must be public and the body bounded.
+  const res = await safeRequest(`https://mta-sts.${domain}/.well-known/mta-sts.txt`, {
     signal: AbortSignal.timeout(10_000),
+    maxBodyBytes: MAX_POLICY_BYTES,
+    allowPrivate: false,
   })
   if (res.status !== 200) throw new Error(`HTTP ${res.status}`)
-  if (!/^text\/plain/i.test(res.headers.get('content-type') ?? '')) {
-    throw new Error('policy is not text/plain')
-  }
-  const text = await res.text()
-  if (text.length > MAX_POLICY_BYTES) throw new Error('policy too large')
-  return text
+  if (!/^text\/plain/i.test(res.contentType)) throw new Error('policy is not text/plain')
+  return res.text
 }
 
 interface Cached {

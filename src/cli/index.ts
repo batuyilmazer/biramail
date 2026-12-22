@@ -208,7 +208,9 @@ async function dnsCommand(v: Values, dir: string, out: Out): Promise<number> {
     .map((s) => s.trim())
     .filter(Boolean)
   const databaseUrl = process.env.DATABASE_URL ?? app.get('DATABASE_URL')
-  const dkim = databaseUrl ? await baseDkim(databaseUrl, domain).catch(() => undefined) : undefined
+  const dkim = databaseUrl
+    ? await baseDkim(databaseUrl, domain, app.get('DATA_ENCRYPTION_KEY')).catch(() => undefined)
+    : undefined
   const input = { domain, mailHost, apiHost, ips, dkim: dkim ?? undefined }
   const records = installRecords(input)
 
@@ -237,13 +239,15 @@ async function dnsCommand(v: Values, dir: string, out: Out): Promise<number> {
  * The base domain's DKIM record, from the database. The key is created with the first app
  * (mail of every `<slug>.<domain>` app is signed with it).
  */
-async function baseDkim(databaseUrl: string, domain: string) {
+async function baseDkim(databaseUrl: string, domain: string, dataKey?: string) {
   const { createDb } = await import('../db/client.js')
   const { apps } = await import('../db/schema.js')
   const { dkimTxt, signingKey } = await import('../outbound/dkim.js')
   const { setBaseDomain } = await import('../lib/base-domain.js')
+  const { setDataKey } = await import('../db/encrypted.js')
   const { asc } = await import('drizzle-orm')
   setBaseDomain(domain)
+  setDataKey(process.env.DATA_ENCRYPTION_KEY ?? dataKey)
   const { db, close } = createDb(databaseUrl)
   try {
     const [first] = await db.select().from(apps).orderBy(asc(apps.createdAt)).limit(1)
@@ -261,7 +265,9 @@ async function doctorCommand(v: Values, dir: string, out: Out): Promise<number> 
   const domain = app.get('MAIL_BASE_DOMAIN')
   if (!domain) throw new Error(`No install in ${dir}: run \`biramail setup\` first.`)
   const databaseUrl = process.env.DATABASE_URL ?? app.get('DATABASE_URL')
-  const dkim = databaseUrl ? await baseDkim(databaseUrl, domain).catch(() => undefined) : undefined
+  const dkim = databaseUrl
+    ? await baseDkim(databaseUrl, domain, app.get('DATA_ENCRYPTION_KEY')).catch(() => undefined)
+    : undefined
   const results = await runDoctor({
     domain,
     mailHost: compose.get('MAIL_HOST') ?? app.get('SMTP_HOSTNAME') ?? domain,

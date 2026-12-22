@@ -29,7 +29,10 @@ export function adminAuth(adminToken: string, sessions?: AdminSessions) {
       if (!safeEqual(token, adminToken)) throw unauthorized()
       return next()
     }
-    if (sessions?.verify(getCookie(c, ADMIN_COOKIE)) && c.req.header(ADMIN_UI_HEADER) === '1') {
+    if (
+      c.req.header(ADMIN_UI_HEADER) === '1' &&
+      (await sessions?.verify(getCookie(c, ADMIN_COOKIE)))
+    ) {
       return next()
     }
     throw unauthorized()

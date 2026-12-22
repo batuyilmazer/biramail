@@ -11,7 +11,9 @@ import {
 import { logTlsReport, parseTlsReport, policyText, type StsPolicy } from '../protocols/mta-sts.js'
 import { appForDomain } from '../services/domains.js'
 import { ReportService } from '../services/reports.js'
+import { IpLimiter } from '../smtp/ip-limits.js'
 import type { AppEnv } from '../types.js'
+import { clientIp } from './console.js'
 
 export interface ClientConfigRouteOptions {
   db: Db
@@ -39,6 +41,7 @@ const hostOf = (header: string | undefined) => (header ?? '').toLowerCase().repl
 export function clientConfigRoutes(o: ClientConfigRouteOptions) {
   const r = new Hono<AppEnv>()
   const reports = new ReportService(o.db)
+  const perMinute = new IpLimiter({ maxConnections: 1, connectionsPerMinute: 30 })
   const served = async (domain: string) => (await appForDomain(o.db, domain)) !== null
 
   // Thunderbird (and K-9/Thunderbird Android, Evolution, ...): autoconfig.<domain>/mail/... or
@@ -97,10 +100,14 @@ export function clientConfigRoutes(o: ClientConfigRouteOptions) {
 
   // TLS reports over HTTPS (RFC 8460 3): other MTAs tell us how TLS to our MX went.
   r.post('/tlsrpt', async (c) => {
+    const ip = clientIp(c)
+    if (!perMinute.connect(ip).ok) return c.text('Too many reports, try again later', 429)
+    perMinute.disconnect(ip)
     // The body size is capped by the bodyLimits middleware.
     const body = Buffer.from(await c.req.arrayBuffer())
     try {
-      const report = parseTlsReport(body)
+      const report = await reports.ownPolicies(parseTlsReport(body))
+      if (!report) return c.text('No policy domain of this server', 404)
       logTlsReport(o.logger, report, 'https')
       await reports
         .saveTls(report, 'https')
