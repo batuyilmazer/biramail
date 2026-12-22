@@ -21,8 +21,6 @@ export interface ClientConfigRouteOptions {
   sts: StsPolicy
 }
 
-const MAX_TLS_REPORT_BYTES = 1024 * 1024
-
 const domainOfEmail = (email: string | undefined | null) => {
   const e = (email ?? '').trim().toLowerCase()
   const at = e.lastIndexOf('@')
@@ -99,10 +97,8 @@ export function clientConfigRoutes(o: ClientConfigRouteOptions) {
 
   // TLS reports over HTTPS (RFC 8460 3): other MTAs tell us how TLS to our MX went.
   r.post('/tlsrpt', async (c) => {
-    const len = Number(c.req.header('content-length') ?? 0)
-    if (len > MAX_TLS_REPORT_BYTES) return c.text('Too large', 413)
+    // The body size is capped by the bodyLimits middleware.
     const body = Buffer.from(await c.req.arrayBuffer())
-    if (body.length > MAX_TLS_REPORT_BYTES) return c.text('Too large', 413)
     try {
       const report = parseTlsReport(body)
       logTlsReport(o.logger, report, 'https')

@@ -12,6 +12,8 @@ export type Segment = { line: string } | { literal: Buffer }
 export interface ReaderOptions {
   maxLine: number
   maxLiteral: number
+  /** Largest whole command: its lines and literals together. */
+  maxCommand: number
   /** Called when a synchronizing literal is announced; the server sends `+ ...`. */
   onContinue: () => void
   /** Called with a too-large literal's size; the command is then dropped. */
@@ -28,8 +30,21 @@ export class CommandReader {
   private literal: number | null = null
   /** Bytes of a too-big literal still to discard. */
   private skip = 0
+  /** Bytes in `segments`, and in the literal being read. */
+  private size = 0
 
   constructor(private readonly o: ReaderOptions) {}
+
+  /** Bytes received but not yet returned as a command. */
+  get buffered(): number {
+    return this.buf.length
+  }
+
+  /** Raises the limits once the client has logged in. */
+  setLimits(limits: Pick<ReaderOptions, 'maxLiteral' | 'maxCommand'>) {
+    this.o.maxLiteral = limits.maxLiteral
+    this.o.maxCommand = limits.maxCommand
+  }
 
   /** Drops everything buffered (after STARTTLS: plaintext sent early must not run). */
   reset() {
@@ -37,6 +52,7 @@ export class CommandReader {
     this.segments = []
     this.literal = null
     this.skip = 0
+    this.size = 0
   }
 
   push(chunk: Buffer) {
@@ -74,16 +90,19 @@ export class CommandReader {
       }
       const line = this.nextLine()
       if (line === null) return null
+      this.size += line.length
+      if (this.size > this.o.maxCommand) throw new ImapSyntaxError('Command too long')
       const m = /\{(\d{1,10})(\+)?\}$/.exec(line)
       if (m) {
         const size = Number(m[1])
-        if (size > this.o.maxLiteral) {
+        if (size > this.o.maxLiteral || this.size + size > this.o.maxCommand) {
           const tag =
             (this.segments[0] && 'line' in this.segments[0] ? this.segments[0].line : line).split(
               ' ',
               1,
             )[0] ?? '*'
           this.segments = []
+          this.size = 0
           // A non-synchronizing literal is on its way and must be read and thrown away.
           if (m[2]) this.skip = size
           this.o.onTooBig(tag, size)
@@ -91,12 +110,14 @@ export class CommandReader {
         }
         this.segments.push({ line: line.slice(0, m.index) })
         this.literal = size
+        this.size += size
         if (!m[2]) this.o.onContinue()
         continue
       }
       this.segments.push({ line })
       const cmd = this.segments
       this.segments = []
+      this.size = 0
       return cmd
     }
   }

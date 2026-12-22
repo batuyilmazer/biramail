@@ -153,6 +153,7 @@ describe('IMAP command parsing', () => {
     const r = new CommandReader({
       maxLine: 1000,
       maxLiteral: 100,
+      maxCommand: 1000,
       onContinue: () => events.push('continue'),
       onTooBig: (tag, n) => events.push(`toobig ${tag} ${n}`),
     })
@@ -180,6 +181,18 @@ describe('IMAP command parsing', () => {
     const cmd = r.nextCommand()
     expect(events).toEqual(['toobig a2 200'])
     expect(tokenize(cmd ?? []).map((t) => (t.t === 'atom' ? t.v : ''))).toEqual(['a3', 'NOOP'])
+  })
+
+  it('caps the whole command, not only each literal', () => {
+    const { r, events } = reader()
+    r.push(Buffer.from('a4 LOGIN'))
+    for (let i = 0; i < 9; i++) r.push(Buffer.from(` {100+}\r\n${'x'.repeat(100)}`))
+    expect(r.nextCommand()).toBeNull()
+    expect(events).toEqual([])
+    r.push(Buffer.from(` {100+}\r\n${'x'.repeat(100)}a5 NOOP\r\n`))
+    const cmd = r.nextCommand()
+    expect(events).toEqual(['toobig a4 100'])
+    expect(tokenize(cmd ?? []).map((t) => (t.t === 'atom' ? t.v : ''))).toEqual(['a5', 'NOOP'])
   })
 
   it('tokenizes lists, quoted strings and fetch attributes with brackets', () => {
