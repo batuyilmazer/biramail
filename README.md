@@ -3,10 +3,11 @@
 A self-hosted, multi-tenant mail server with a Resend-compatible API.
 
 biramail gives each of your apps its own isolated mail tenant: an API key, a sub-domain
-(`shop.example.com`), mailboxes, custom domains and webhooks. Apps send transactional mail
-through an HTTP API that speaks Resend's shapes. People read their mail in any client over IMAP,
-POP3 or JMAP. biramail runs the whole engine itself (inbound MX, outbound queue with DKIM and
-direct delivery, storage, protocols) and does not wrap another mail server.
+(`shop.example.com`), mailboxes, custom domains and webhooks. Apps send transactional mail through
+an HTTP API that speaks Resend's shapes. People read their mail in any client over IMAP, POP3 or
+JMAP, and AI assistants can work in a mailbox over MCP. biramail runs the whole engine itself
+(inbound MX, outbound queue with DKIM and direct delivery, storage, protocols) and does not wrap
+another mail server.
 
 One command installs it on a Linux server:
 
@@ -22,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.
 - **Send API.** `POST /v1/emails` with Resend's request and error shapes, batch send,
   idempotency keys, scheduled send and cancel, delivery TTL, open and click tracking, ready-made
   templates (verification code, magic link, notice). The official `resend` SDK works by pointing
-  it at biramail.
+  it at biramail. API keys can be full, read-only, send-only or limited to exact permissions.
 - **Outbound delivery.** Queue with retries, per-domain DKIM, direct MX delivery, bounce and
   complaint handling, suppression list, IP warm-up and per-provider pacing, outbound spam guard,
   List-Unsubscribe.
@@ -31,20 +32,27 @@ curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.
 - **Signed webhooks** for delivery, bounce, complaint, open, click and inbound events.
 - **Mail clients.** IMAP (with IDLE, QUOTA and more), POP3, SMTP submission and JMAP (RFC 8620 and
   8621, push). Autoconfig, Autodiscover, Apple profiles and MTA-STS are served for you.
+- **Calendars and contacts.** Personal CalDAV and CardDAV sync per mailbox, off by default
+  ([docs/dav.md](docs/dav.md)).
 - **App building blocks.** Magic links and invite codes for your apps' own users.
 - **Admin console** at `/console`: apps, accounts, domains, webhooks, logs, outbound queue and
   developer passes for friends who build on your server.
-- **MCP server** at `/mcp`, with OAuth, so AI assistants can set up apps and send mail.
-- **Newsletters.** Contacts, segments, topics and broadcasts in Resend's model, plus stored
-  templates ([docs/newsletters.md](docs/newsletters.md)).
+- **MCP server** at `/mcp`, with OAuth. AI assistants can set up and manage apps, or connect to a
+  single mailbox to search, read and draft replies. Sending from a connected mailbox is off until
+  you allow it, and has a daily limit. Apps can also open mailboxes for their own AI agents
+  ([docs/mcp.md](docs/mcp.md)).
+- **Newsletters.** Contacts, segments, topics, signup forms and broadcasts in Resend's model, plus
+  stored templates ([docs/newsletters.md](docs/newsletters.md)).
+- **Protection against abuse.** Limits on password guessing, webhook calls kept off private
+  networks, and automatic pausing of apps whose bounce or complaint rate gets too high.
 - **English and Turkish** UI and templates (`DEFAULT_LANGUAGE`).
 
 ## How it compares
 
 biramail sits between two kinds of product: self-hosted mail servers (mailboxes for people) and
 developer email APIs (sending for apps). This table is our honest reading of each project's own
-docs as of December 2026. Prices are from each vendor's pricing page. If something here is wrong or out of date, please
-open an issue.
+docs as of December 2026. Prices are from each vendor's pricing page. If something here is wrong
+or out of date, please open an issue.
 
 | | biramail | [Stalwart](https://stalw.art) | [Mailcow](https://mailcow.email) | [Postal](https://github.com/postalserver/postal) | [Resend](https://resend.com) |
 | --- | --- | --- | --- | --- | --- |
@@ -52,7 +60,7 @@ open an issue.
 | Price | ✅ (free) | ✅ (free Community edition; Enterprise is paid per mailbox) | ✅ (free; paid support optional) | ✅ (free) | ❌ (paid; free tier 3,000 mails a month and 100 a day, Pro from $20 a month, newsletters from $40 a month) |
 | Mailboxes over IMAP / POP3 | ✅ | ✅ | ✅ | ❌ | ❌ |
 | JMAP | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Calendars and contacts (CalDAV / CardDAV) | ❌ | ✅ | ✅ (SOGo) | ❌ | ❌ |
+| Calendars and contacts (CalDAV / CardDAV) | ✅ (personal; no sharing or meeting invitations yet) | ✅ | ✅ (SOGo) | ❌ | ❌ |
 | Exchange / ActiveSync clients | ❌ | ✅ | ✅ (ActiveSync via SOGo) | ❌ | ❌ |
 | Sieve filters | ❌ (JSON rules instead) | ✅ | ✅ | ❌ | ❌ |
 | Plus addressing, catch-all and forwarding | ✅ (forwarding with SRS and ARC) | ✅ | ✅ | ✅ (routes to addresses, HTTP or SMTP) | ❌ (inbound webhook only; forwarding is your code) |
@@ -66,7 +74,7 @@ open an issue.
 | Newsletters / audiences | ✅ | ❌ | ❌ | ❌ | ✅ |
 | Isolated tenants with their own API keys | ✅ (apps) | ✅ (Enterprise only) | ❌ (domains, no API tenants) | ✅ (organizations) | ✅ (teams, domain-scoped keys) |
 | Permissions for other developers | ✅ (developer passes: friends sign in, set up their own apps in a wizard and get only the domains, features and limits you allow; revoking a pass pauses their apps) | ✅ (roles and permissions) | ✅ (domain admins) | ✅ (organization users) | ✅ (team members, sending-only API keys) |
-| MCP server for AI assistants | ✅ | ❌ | ❌ | ❌ | ✅ |
+| MCP server for AI assistants | ✅ (manage apps, read and draft mail, agent mailboxes) | ❌ | ❌ | ❌ | ✅ |
 | Spam filtering | ✅ (Rspamd) | ✅ (built-in statistical; AI in Enterprise) | ✅ (Rspamd) | ✅ (SpamAssassin, optional) | ✅ (managed) |
 | One-command install and setup checks | ✅ (installer, `biramail doctor` checks DNS, ports, TLS and blocklists and says how to fix them) | ✅ (install script, DNS records in the admin) | ✅ (install script, DNS check page) | ✅ (install script, DNS checks) | ✅ (nothing to install, domain DNS checks) |
 | Backups | ✅ (`biramail backup` and `restore`; encrypted off-site copies to Cloudflare R2) | ❌ (back up the storage backend yourself) | ✅ (backup script) | ❌ (back up the database yourself) | ✅ (managed) |
@@ -77,11 +85,11 @@ open an issue.
 **Pick biramail** if you want one self-hosted install that gives your apps a Resend-style API
 and also gives people real mailboxes, on a domain you control.
 
-**Pick something else** if you need calendars and contacts, Outlook/Exchange support, Sieve or a
-cluster (Stalwart; Mailcow for a classic stack with webmail), if you only send from apps and
-want a battle-tested self-hosted sender (Postal), or if you would rather not run a mail server
-and manage IP reputation yourself (Resend, Postmark, Amazon SES). Self-hosted newsletters
-without the rest: [Listmonk](https://listmonk.app) on top of any SMTP server.
+**Pick something else** if you need shared calendars or meeting invitations, Outlook/Exchange
+support, Sieve or a cluster (Stalwart; Mailcow for a classic stack with webmail), if you only send
+from apps and want a battle-tested self-hosted sender (Postal), or if you would rather not run a
+mail server and manage IP reputation yourself (Resend, Postmark, Amazon SES). Self-hosted
+newsletters without the rest: [Listmonk](https://listmonk.app) on top of any SMTP server.
 
 ## Install
 
@@ -108,7 +116,8 @@ Details: [install/README.md](install/README.md). Installing with an AI agent:
 
 ## Use it from an app
 
-Create an app in the console (or with `biramail` over MCP), then:
+Create an app in the console (or with `biramail` over MCP), install the SDK with
+`npm install biramail`, then:
 
 ```ts
 import { Biramail } from 'biramail'
@@ -136,19 +145,25 @@ curl https://api.example.com/v1/emails \
 
 | Guide | |
 | --- | --- |
-| [Personal calendars and contacts](docs/dav.md) | CalDAV, CardDAV and API key permissions |
 | [Quickstart](docs/quickstart.md) | Create an app, send, check delivery, receive webhooks |
 | [Migrating from Resend](docs/migrating-from-resend.md) | Drop-in replacement: SDK, webhooks, differences |
-| [OpenAPI spec](docs/openapi.yaml) | Reference of the app API (`/v1`) and setup endpoints |
-| [Self-hosting](install/README.md) | Install folder, `biramail` command, proxy modes, backups |
-| [Install with AI](docs/install-with-ai.md) | Ready prompt and JSON contract for AI agents |
-| [MCP server](docs/mcp.md) | Connecting AI assistants, tools, OAuth |
+| [Migrating from Amazon SES](docs/migrating-from-ses.md) | Field mapping, errors, webhooks instead of SNS |
+| [Newsletters and templates](docs/newsletters.md) | Contacts, topics, segments, signup forms, broadcasts |
+| [React and other frameworks](docs/email-frameworks.md) | Write emails as React, Vue, Svelte and other components |
+| [Calendars and contacts](docs/dav.md) | CalDAV, CardDAV and API key permissions |
+| [MCP server](docs/mcp.md) | Connecting AI assistants, mailbox access, tools, OAuth |
 | [SDK](sdk/README.md) | TypeScript client |
+| [OpenAPI spec](docs/openapi.yaml) | Reference of the app API (`/v1`) and setup endpoints |
+| [Self-hosting](install/README.md) | Install folder, `biramail` command, proxy modes, backups, upgrades |
+| [Install with AI](docs/install-with-ai.md) | Ready prompt and JSON contract for AI agents |
+| [IP warm-up add-on](https://github.com/batuyilmazer/biramail-warmup) | Optional seed mails that build a new IP's reputation |
 | [Turkish reference](docs/tr/reference.md) | The full feature reference, in Turkish |
 
 All service settings are environment variables, documented in [.env.example](.env.example).
 
 ## Development
+
+You need Node 26 and PostgreSQL 19 (16 still works).
 
 ```sh
 cp .env.example .env    # set DATABASE_URL, ADMIN_TOKEN and MAIL_BASE_DOMAIN
@@ -158,6 +173,24 @@ npm run lint && npm run typecheck && npm test   # tests need PostgreSQL in TEST_
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
+
+## Contributors
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/batuyilmazer"><img src="https://github.com/batuyilmazer.png?size=160" width="80" alt=""><br><b>batuyilmazer</b></a><br>
+      Creator and maintainer
+    </td>
+    <td align="center">
+      <a href="https://github.com/AzrielTheHellrazor"><img src="https://github.com/AzrielTheHellrazor.png?size=160" width="80" alt=""><br><b>AzrielTheHellrazor</b></a><br>
+      <a href="https://github.com/batuyilmazer/biramail/pulls?q=is%3Apr+author%3AAzrielTheHellrazor">Code</a>, security report
+    </td>
+  </tr>
+</table>
+
+Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[open issues](https://github.com/batuyilmazer/biramail/issues).
 
 ## License
 
