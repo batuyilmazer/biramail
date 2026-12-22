@@ -159,7 +159,8 @@ cmd_update() {
     node dist/cli/index.js templates --dir /install
   # After upgrade-db, compose files without the version pin would start PostgreSQL 16 on the
   # old data.
-  if [ -n "$(env_get "$DIR/.env" POSTGRES_MAJOR)" ] && ! grep -q POSTGRES_MAJOR "$DIR/docker-compose.yml"; then
+  pg_volume=$(env_get "$DIR/.env" POSTGRES_VOLUME)
+  if [ "${pg_volume:-pg}" != pg ] && ! grep -q POSTGRES_MAJOR "$DIR/docker-compose.yml"; then
     wanted=$(image_ref)
     for f in $TEMPLATES; do [ -f "$prev/$f" ] && cp -p "$prev/$f" "$DIR/$f"; done
     [ -n "$new_tag" ] && set_env "$DIR/.env" BIRAMAIL_TAG "$old_tag"
