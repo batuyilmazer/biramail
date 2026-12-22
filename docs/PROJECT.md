@@ -90,7 +90,7 @@ hangi sürümle canlıya çıktığını gösterir.
                     │                                         │
                     │                          Traefik ya da Caddy (Let's Encrypt)
                     ▼                                         ▼
-  ┌──────────────────────── biramail (Node 22, tek süreç) ──────────────────────────┐
+  ┌──────────────────────── biramail (Node 26, tek süreç) ──────────────────────────┐
   │  smtp/inbound  smtp/submission  imap  pop3   Hono HTTP: /v1, /admin, /console,  │
   │        │              │          │     │     /jmap, /mcp, /oauth, /s, /p, /t     │
   │        └──── store (mesaj, klasör, blob) ◄──────────────┘                        │
@@ -99,12 +99,12 @@ hangi sürümle canlıya çıktığını gösterir.
   │  forwarding (SRS)  templates  audiences  tracking  alerts  logs                  │
   └───────────┬──────────────────────────┬───────────────────────┬───────────────────┘
               ▼                          ▼                       ▼
-        PostgreSQL 16              blob volume             Rspamd + Redis + unbound
+        PostgreSQL 19              blob volume             Rspamd + Redis + unbound
         (Drizzle, migration       (biramail-data)          (yan konteynerler, port açmaz)
          açılışta uygulanır)
 ```
 
-- **Stack:** Node 22, TypeScript (strict), Hono 5, Drizzle ORM + PostgreSQL (postgres.js), zod 4,
+- **Stack:** Node 26, TypeScript (strict), Hono 5, Drizzle ORM + PostgreSQL (postgres.js), zod 4,
   Vitest, Biome. Protokol ayrıştırma için olgun kütüphaneler: smtp-server, mailparser, mailauth,
   nodemailer (MIME üretimi ve SMTP istemci bağlantısı), libmime. MCP için `@modelcontextprotocol/server`.
 - **Kod düzeni (`src/`):** `routes/` (v1, admin, console, jmap, oauth, subscribe, tracking, unsubscribe),
@@ -116,7 +116,7 @@ hangi sürümle canlıya çıktığını gösterir.
   Postgres `NOTIFY` ile.
 - **Çoklu süreç:** giden kuyruk `FOR UPDATE SKIP LOCKED` ve süreli kilitle çalışır. Toplu bülten gönderimi
   günlük limitin bir payıyla sınırlı olacak; transactional mail kuyrukta her zaman önce gider.
-- **Testler:** gerçek PostgreSQL üzerinde Vitest (`TEST_DATABASE_URL`), CI'da postgres:16. 19 Aralık'ta
+- **Testler:** gerçek PostgreSQL üzerinde Vitest (`TEST_DATABASE_URL`), CI'da postgres:19 ve postgres:16. 19 Aralık'ta
   459 test.
 
 ## Altyapı ve dağıtım (bira.pizza kurulumu)
@@ -136,7 +136,7 @@ hangi sürümle canlıya çıktığını gösterir.
 - **CI/CD:** `ci.yml` (lint, typecheck, test) PR'larda ve `dev`'de; `deploy.yml` `main`'de: CI →
   `ghcr.io/batuyilmazer/biramail` imajı → SSH ile `deploy.sh` (`biramail update --tag`) → sağlık kontrolü,
   başarısızsa önceki imaja otomatik dönüş.
-- **Sunucuda çalışanlar:** app, kendi PostgreSQL 16'sı, Rspamd + Redis + unbound, sertifika dökücü
+- **Sunucuda çalışanlar:** app, kendi PostgreSQL'i, Rspamd + Redis + unbound, sertifika dökücü
   (`certs`, Traefik sertifikasını mail portlarına verir). Bulwark webmail bizim JMAP'e bağlı.
 - **Yedek:** her gece 04:45 Postgres + blob anlık görüntüsü, ardından şifreli kopyası Cloudflare R2'ye
   (ücretsiz katman, 35 gün saklama, nesne kilidi); pazar günleri geri yükleme denemesi, 5 dakikada bir watchdog.

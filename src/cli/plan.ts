@@ -38,6 +38,8 @@ export interface SetupAnswers {
 
 export const DEFAULT_IMAGE = 'ghcr.io/batuyilmazer/biramail'
 export const DEFAULT_TAG = 'main'
+/** PostgreSQL major version of new installs; also the default target of `biramail upgrade-db`. */
+export const POSTGRES_MAJOR = '19'
 
 /** Where the app reads the mail TLS certificate (filled by the certs service of either proxy). */
 export const certPaths = (mailHost: string) => ({
@@ -124,6 +126,11 @@ export function buildInstallFiles(
   const dataKey = existing.app.has('ADMIN_TOKEN')
     ? existing.app.get('DATA_ENCRYPTION_KEY')
     : secret(36)
+  // The database volume belongs to one PostgreSQL major version. Installs from before the pin
+  // run 16 on the `pg` volume until `biramail upgrade-db` moves them.
+  const hasDb = existing.db.has('POSTGRES_PASSWORD')
+  const pgMajor = existing.compose.get('POSTGRES_MAJOR') || (hasDb ? '16' : POSTGRES_MAJOR)
+  const pgVolume = existing.compose.get('POSTGRES_VOLUME') || (hasDb ? 'pg' : `pg${pgMajor}`)
   const warmupStart = existing.app.get('WARMUP_START') || today.toISOString().slice(0, 10)
   const tls = certPaths(r.mailHost)
   const composeFiles = ['docker-compose.yml']
@@ -145,6 +152,14 @@ export function buildInstallFiles(
       keys: [
         ['BIRAMAIL_IMAGE', r.image],
         ['BIRAMAIL_TAG', r.tag],
+      ],
+    },
+    {
+      comment:
+        'PostgreSQL major version and its volume. Do not edit: `biramail upgrade-db` changes both.',
+      keys: [
+        ['POSTGRES_MAJOR', pgMajor],
+        ['POSTGRES_VOLUME', pgVolume],
       ],
     },
     {

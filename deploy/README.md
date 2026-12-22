@@ -21,7 +21,7 @@ Never push or merge anything else into `main`: whatever lands there goes live.
 
 - `app`: this service, on the internal Compose network plus Traefik's `proxy`
   network. Traefik serves it at `https://api.mail.bira.pizza` (Let's Encrypt).
-- `db`: its own PostgreSQL 16, reachable only from `app`.
+- `db`: its own PostgreSQL (version pinned in `.env`), reachable only from `app`.
 
 Until the MX cutover the mail ports are published only on 127.0.0.1 high ports
 (12525, 12587, 12465, 12143, 12993), so Stalwart keeps 25/465/587/143/993 and
@@ -171,7 +171,7 @@ they are only written to the logs. After changing `ntfy.sh`, re-run
 | --- | --- | --- |
 | `backup.sh` | daily 04:45 | `pg_dump -Fc` into `/server/backups/biramail/snapshots/<UTC time>/db.dump`, then new blobs into the shared mirror `/server/backups/biramail/blobs/` and a check that every blob the dump references is there. Snapshots older than 14 days (`KEEP_DAYS`) are deleted; the blob mirror only grows. |
 | `offsite.sh` | after `backup.sh` | Copies new blobs and snapshots to Cloudflare R2 (see below). |
-| `restore-test.sh` | Sundays 05:30 | Restores the newest dump into a throwaway `postgres:16-alpine` container without network, checks the tables and verifies the SHA-256 of every referenced blob. Fails if the newest snapshot is older than 2 days. Sends a low-priority "ok" too, so silence means something is wrong. |
+| `restore-test.sh` | Sundays 05:30 | Restores the newest dump into a throwaway PostgreSQL container of the live version without network, checks the tables and verifies the SHA-256 of every referenced blob. Fails if the newest snapshot is older than 2 days. Sends a low-priority "ok" too, so silence means something is wrong. |
 | `watchdog.sh` | every 5 minutes | Alerts when `app` or `db` is not running and healthy or `https://<host>/health/ready` fails; reminds hourly while it stays down and reports the recovery. |
 
 Logs: `/var/log/biramail-backup.log`, `/var/log/biramail-watchdog.log`.

@@ -4,7 +4,7 @@
 
 services:
   caddy:
-    image: caddy:2.10-alpine
+    image: caddy:2.11-alpine
     restart: unless-stopped
     ports:
       - "80:80"
@@ -24,7 +24,7 @@ services:
   # Copies the mail host's certificate out of Caddy's storage, readable by the app (uid 1000),
   # and again after each renewal. The app re-reads changed files hourly.
   certs:
-    image: alpine:3.22
+    image: alpine:3.25
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     environment:
