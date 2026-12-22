@@ -447,6 +447,158 @@ export interface WebhookEvent<T = Record<string, unknown>> {
   data: T
 }
 
+/** An address with an optional display name, as stored on received mail. */
+export interface MailAddress {
+  name?: string | null
+  email: string
+}
+
+export interface MailboxFolder {
+  id: string
+  name: string
+  /** inbox, sent, drafts, trash, junk, archive or null for user folders. */
+  role: string | null
+  parent_id: string | null
+  sort_order: number
+  total: number
+  unread: number
+}
+
+/** A stored message of a mail account (`mail.mailbox(accountId)`). */
+export interface StoredMessage {
+  id: string
+  thread_id: string
+  mailbox_ids: string[]
+  keywords: string[]
+  size: number
+  received_at: string
+  sent_at: string | null
+  message_id: string | null
+  in_reply_to: string[] | null
+  references: string[] | null
+  subject: string | null
+  from: MailAddress[] | null
+  to: MailAddress[] | null
+  cc: MailAddress[] | null
+  bcc: MailAddress[] | null
+  reply_to: MailAddress[] | null
+  preview: string | null
+  has_attachment: boolean
+}
+
+export interface StoredMessageDetail extends StoredMessage {
+  text: string | null
+  html: string | null
+  attachments: {
+    filename: string
+    content_type: string
+    size: number
+    content_id: string | null
+  }[]
+}
+
+/** Body of a reply, forward or draft. `mode: 'draft'` files it in Drafts instead of sending. */
+export interface MailBody {
+  text?: string
+  html?: string
+  attachments?: Attachment[]
+  mode?: 'send' | 'draft'
+}
+
+/** What a reply, forward or draft produced: a queued email or a stored draft. */
+export type MailActionResult =
+  { sent: { id: string }; draft?: undefined } | { draft: StoredMessage; sent?: undefined }
+
+export interface Vacation {
+  enabled: boolean
+  from_date: string | null
+  to_date: string | null
+  subject: string | null
+  text_body: string | null
+  html_body: string | null
+  updated_at: string | null
+}
+
+export type RuleCondition = {
+  field: 'from' | 'to' | 'cc' | 'subject' | 'list_id' | 'header' | 'size'
+  /** Header name, for field `header`. */
+  header?: string
+  op:
+    | 'contains'
+    | 'not_contains'
+    | 'equals'
+    | 'not_equals'
+    | 'starts_with'
+    | 'ends_with'
+    | 'exists'
+    | 'gt'
+    | 'lt'
+  /** Text (case-insensitive) or, for `size`, bytes. Not used by `exists`. */
+  value?: string | number
+}
+
+export type RuleAction =
+  | { type: 'move'; mailbox: string }
+  | { type: 'mark_read' }
+  | { type: 'flag' }
+  | { type: 'add_keyword'; keyword: string }
+  | { type: 'junk' }
+  | { type: 'discard' }
+  | { type: 'forward'; to: string[] }
+
+/** Inbound filter rule of an account, evaluated in order on every received message. */
+export interface Rule {
+  id?: string
+  name?: string
+  enabled?: boolean
+  match?: 'all' | 'any'
+  conditions?: RuleCondition[]
+  actions: RuleAction[]
+  /** Skip later rules once this one matched. */
+  stop?: boolean
+}
+
+/** An address the app holds on the shared base domain. */
+export interface BaseAddress {
+  id: string
+  local_part: string
+  address: string
+  created_at: string
+}
+
+export interface CatchAll {
+  domain: string
+  account_id: string
+  created_at: string
+}
+
+export interface WebhookDelivery {
+  id: string
+  event_type: string
+  status: string
+  attempts: number
+  last_status_code: number | null
+  last_error: string | null
+  next_attempt_at: string | null
+  created_at: string
+  payload: unknown
+}
+
+/** The app the API key belongs to (`mail.app.get()`). */
+export interface AppInfo {
+  id: string
+  slug: string
+  name: string
+  mail_domain: string
+  status: string
+  daily_send_limit: number
+  features: Record<string, boolean>
+  base_domain_access: boolean
+  base_domain: string | null
+  sending_paused: boolean
+  [key: string]: unknown
+}
+
 export interface ClientOptions {
   /** Your server's API URL, e.g. https://api.example.com. Defaults to `BIRAMAIL_BASE_URL`. */
   baseUrl?: string
@@ -567,6 +719,47 @@ export class Biramail {
     return { data: json as T, error: null }
   }
 
+  /** Like `request`, for endpoints that send or return something other than JSON. */
+  private async requestRaw(
+    method: string,
+    path: string,
+    body?: { data: Uint8Array | string; contentType: string },
+  ): Promise<Result<Response>> {
+    const headers: Record<string, string> = { authorization: `Bearer ${this.apiKey}` }
+    if (body) headers['content-type'] = body.contentType
+    let res: Response
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body?.data as RequestInit['body'],
+      })
+    } catch (err) {
+      return { data: null, error: { statusCode: 0, name: 'network_error', message: String(err) } }
+    }
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as {
+        error?: { code: string; message: string; details?: unknown }
+      } | null
+      return {
+        data: null,
+        error: {
+          statusCode: res.status,
+          name: json?.error?.code ?? 'http_error',
+          message: json?.error?.message ?? `HTTP ${res.status}`,
+          details: json?.error?.details,
+        },
+      }
+    }
+    return { data: res, error: null }
+  }
+
+  private async bytes(method: string, path: string): Promise<Result<Uint8Array>> {
+    const r = await this.requestRaw(method, path)
+    if (r.error) return r
+    return { data: new Uint8Array(await r.data.arrayBuffer()), error: null }
+  }
+
   readonly emails = {
     send: async (email: SendEmailOptions, opts?: RequestOptions) =>
       this.request<{ id: string }>('POST', '/v1/emails', emailBody(await rendered(email)), opts),
@@ -685,6 +878,187 @@ export class Biramail {
         },
       ),
     remove: (id: string) => this.request<null>('DELETE', `/v1/accounts/${encodeURIComponent(id)}`),
+  }
+
+  /** Auto-reply of an account (feature `mailboxes`). */
+  readonly vacation = {
+    get: (accountId: string) =>
+      this.request<{ vacation: Vacation }>('GET', `/v1/accounts/${enc(accountId)}/vacation`),
+    set: (
+      accountId: string,
+      v: {
+        enabled?: boolean
+        fromDate?: string | Date | null
+        toDate?: string | Date | null
+        subject?: string | null
+        textBody?: string | null
+        htmlBody?: string | null
+      },
+    ) =>
+      this.request<{ vacation: Vacation }>('PUT', `/v1/accounts/${enc(accountId)}/vacation`, {
+        enabled: v.enabled,
+        from_date: v.fromDate instanceof Date ? v.fromDate.toISOString() : v.fromDate,
+        to_date: v.toDate instanceof Date ? v.toDate.toISOString() : v.toDate,
+        subject: v.subject,
+        text_body: v.textBody,
+        html_body: v.htmlBody,
+      }),
+  }
+
+  /** Inbound filter rules of an account (feature `mailboxes`). */
+  readonly rules = {
+    get: (accountId: string) =>
+      this.request<{ rules: Rule[] }>('GET', `/v1/accounts/${enc(accountId)}/rules`),
+    /** Replaces the whole ordered list; rules without an id get one. */
+    set: (accountId: string, rules: Rule[]) =>
+      this.request<{ rules: (Rule & { id: string })[] }>(
+        'PUT',
+        `/v1/accounts/${enc(accountId)}/rules`,
+        { rules },
+      ),
+  }
+
+  /**
+   * Stored mail of one account: folders, search, read, flags, threads, attachments, replies,
+   * forwards and drafts (feature `mailboxes`). `const box = mail.mailbox(accountId)`.
+   */
+  mailbox = (accountId: string) => {
+    const base = `/v1/accounts/${enc(accountId)}`
+    const msg = (id: string) => `${base}/messages/${enc(id)}`
+    const mailBody = (b: MailBody) => ({
+      text: b.text,
+      html: b.html,
+      mode: b.mode,
+      attachments: b.attachments?.map((a) => ({
+        filename: a.filename,
+        content: toBase64(a.content),
+        content_type: a.contentType,
+      })),
+    })
+    return {
+      folders: () => this.request<{ mailboxes: MailboxFolder[] }>('GET', `${base}/mailboxes`),
+      /**
+       * Newest first. `mailbox` is a folder id, role (`inbox`) or name; `q` searches subject,
+       * addresses and body; `since` limits to newer mail; `keyword` filters by label.
+       */
+      list: (
+        q: {
+          mailbox?: string
+          q?: string
+          limit?: number
+          cursor?: string
+          since?: string | Date
+          unread?: boolean
+          keyword?: string
+        } = {},
+      ) =>
+        this.request<{ messages: StoredMessage[]; next_cursor: string | null }>(
+          'GET',
+          `${base}/messages${query({
+            mailbox: q.mailbox,
+            q: q.q,
+            limit: q.limit,
+            cursor: q.cursor,
+            since: q.since instanceof Date ? q.since.toISOString() : q.since,
+            unread: q.unread === undefined ? undefined : String(q.unread),
+            keyword: q.keyword,
+          })}`,
+        ),
+      get: (id: string) => this.request<{ message: StoredMessageDetail }>('GET', msg(id)),
+      /** The original message (RFC 5322 bytes). */
+      raw: (id: string) => this.bytes('GET', `${msg(id)}/raw`),
+      /** Replaces keywords (`$seen`, `$flagged`, labels) and/or moves it to other folders. */
+      update: (id: string, patch: { keywords?: string[]; mailboxIds?: string[] }) =>
+        this.request<{ message: StoredMessage }>('PATCH', msg(id), {
+          keywords: patch.keywords,
+          mailbox_ids: patch.mailboxIds,
+        }),
+      remove: (id: string) => this.request<null>('DELETE', msg(id)),
+      /** Stores a raw RFC 5322 message in a folder (default inbox). */
+      import: async (
+        raw: Uint8Array | string,
+        opts: { mailbox?: string; keywords?: string[] } = {},
+      ) => {
+        const r = await this.requestRaw(
+          'POST',
+          `${base}/messages${query({ mailbox: opts.mailbox, keywords: opts.keywords?.join(',') })}`,
+          { data: raw, contentType: 'message/rfc822' },
+        )
+        if (r.error) return r
+        return { data: (await r.data.json()) as { message: StoredMessage }, error: null }
+      },
+      /** All messages of a thread, oldest first, with their text. */
+      thread: (threadId: string) =>
+        this.request<{ thread_id: string; messages: (StoredMessage & { text: string | null })[] }>(
+          'GET',
+          `${base}/threads/${enc(threadId)}`,
+        ),
+      /** Attachment `index` (from `get().attachments`) as bytes. */
+      attachment: (id: string, index: number) =>
+        this.bytes('GET', `${msg(id)}/attachments/${index}`),
+      reply: (id: string, b: MailBody & { replyAll?: boolean; quote?: boolean }) =>
+        this.request<MailActionResult>('POST', `${msg(id)}/reply`, {
+          ...mailBody(b),
+          reply_all: b.replyAll,
+          quote: b.quote,
+        }),
+      forward: (id: string, b: MailBody & { to: string[]; cc?: string[]; bcc?: string[] }) =>
+        this.request<MailActionResult>('POST', `${msg(id)}/forward`, {
+          ...mailBody(b),
+          to: b.to,
+          cc: b.cc,
+          bcc: b.bcc,
+        }),
+      /** Saves a draft in Drafts; `inReplyToId` threads it under that message. */
+      createDraft: (
+        b: Omit<MailBody, 'mode'> & {
+          to?: string[]
+          cc?: string[]
+          bcc?: string[]
+          subject?: string
+          inReplyToId?: string
+        },
+      ) =>
+        this.request<MailActionResult>('POST', `${base}/drafts`, {
+          ...mailBody({ ...b, mode: 'draft' }),
+          to: b.to,
+          cc: b.cc,
+          bcc: b.bcc,
+          subject: b.subject,
+          in_reply_to_id: b.inReplyToId,
+        }),
+      sendDraft: (draftId: string) =>
+        this.request<{ sent: { id: string } }>('POST', `${base}/drafts/${enc(draftId)}/send`),
+    }
+  }
+
+  /** The app this API key belongs to; handy to check an integration. */
+  readonly app = {
+    get: () => this.request<{ app: AppInfo }>('GET', '/v1/app'),
+  }
+
+  /** Send addresses on the shared base domain (e.g. `hello@example.com` for every app). */
+  readonly addresses = {
+    list: () => this.request<{ addresses: BaseAddress[] }>('GET', '/v1/addresses'),
+    availability: (localPart: string) =>
+      this.request<{ address: string; available: boolean; held_by_you: boolean }>(
+        'GET',
+        `/v1/addresses/availability${query({ local_part: localPart })}`,
+      ),
+    claim: (localPart: string) =>
+      this.request<{ address: BaseAddress }>('POST', '/v1/addresses', { local_part: localPart }),
+    release: (id: string) => this.request<null>('DELETE', `/v1/addresses/${enc(id)}`),
+  }
+
+  /** Which account receives mail for unknown addresses of a domain (feature `catch_all`). */
+  readonly catchAll = {
+    list: () => this.request<{ catch_all: CatchAll[] }>('GET', '/v1/catch-all'),
+    set: (domain: string, accountId: string) =>
+      this.request<{ catch_all: CatchAll }>('PUT', '/v1/catch-all', {
+        domain,
+        account_id: accountId,
+      }),
+    remove: (domain: string) => this.request<null>('DELETE', `/v1/catch-all/${enc(domain)}`),
   }
 
   readonly invites = {
@@ -871,6 +1245,18 @@ export class Biramail {
         `/v1/webhooks/${encodeURIComponent(id)}/rotate-secret`,
       ),
     remove: (id: string) => this.request<null>('DELETE', `/v1/webhooks/${encodeURIComponent(id)}`),
+    /** Recent deliveries of an endpoint, newest first (default 20, at most 100). */
+    deliveries: (id: string, q: { limit?: number } = {}) =>
+      this.request<{ deliveries: WebhookDelivery[] }>(
+        'GET',
+        `/v1/webhooks/${enc(id)}/deliveries${query(q)}`,
+      ),
+    /** Sends a delivery again. */
+    retryDelivery: (id: string, deliveryId: string) =>
+      this.request<{ delivery: WebhookDelivery }>(
+        'POST',
+        `/v1/webhooks/${enc(id)}/deliveries/${enc(deliveryId)}/retry`,
+      ),
   }
 
   /** Newsletter audience: the app's contacts (feature `audiences`). */
@@ -898,6 +1284,19 @@ export class Biramail {
       this.request<Page<Contact>>('GET', `/v1/contacts${query(q)}`),
     /** By id or email address. */
     get: (ref: string) => this.request<{ contact: Contact }>('GET', `/v1/contacts/${enc(ref)}`),
+    /** Every contact: parsed objects (`json`, default) or the CSV text (`csv`). */
+    export: async <F extends 'json' | 'csv' = 'json'>(
+      format?: F,
+    ): Promise<Result<F extends 'csv' ? string : Contact[]>> => {
+      const r = await this.requestRaw(
+        'GET',
+        `/v1/contacts/export${query({ format: format ?? 'json' })}`,
+      )
+      if (r.error) return r
+      const data =
+        format === 'csv' ? await r.data.text() : ((await r.data.json()) as { data: Contact[] }).data
+      return { data: data as F extends 'csv' ? string : Contact[], error: null }
+    },
     update: (ref: string, patch: Partial<ContactInput>) =>
       this.request<{ contact: Contact }>('PATCH', `/v1/contacts/${enc(ref)}`, contactBody(patch)),
     remove: (ref: string) => this.request<null>('DELETE', `/v1/contacts/${enc(ref)}`),
@@ -999,6 +1398,12 @@ export class Biramail {
         broadcastBody(await rendered(patch)),
       ),
     remove: (id: string) => this.request<null>('DELETE', `/v1/broadcasts/${enc(id)}`),
+    /** How many contacts it would reach now, and the app's daily broadcast share. */
+    audience: (id: string) =>
+      this.request<{ count: number; daily_share: number }>(
+        'GET',
+        `/v1/broadcasts/${enc(id)}/audience`,
+      ),
     /** Renders it for one contact (or a stand-in). */
     preview: (id: string, email?: string) =>
       this.request<{ subject: string; html: string; text: string }>(
