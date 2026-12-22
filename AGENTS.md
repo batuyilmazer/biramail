@@ -16,7 +16,7 @@ biramail is a self-hosted, multi-tenant mail server: a Resend-compatible HTTP AP
 inbound and outbound SMTP, JMAP, IMAP and POP3, webhooks and an admin panel. It does not wrap
 another mail server; the engine is in this repository.
 
-- `src/` service (Node 22, TypeScript strict, Hono, Drizzle ORM + PostgreSQL, zod, Biome)
+- `src/` service (Node 26, TypeScript strict, Hono, Drizzle ORM + PostgreSQL, zod, Biome)
   - `routes/` HTTP API (`/v1` for apps, `/admin`, `/console`, `/jmap`, `/mcp`)
   - `smtp/`, `imap/`, `pop3/`, `jmap/`, `outbound/` protocol engines and delivery queue
   - `services/` business logic, `db/schema.ts` tables, `cli/` the `biramail` installer CLI
@@ -37,8 +37,8 @@ npm run cli -- --help  # the installer CLI from source
 ```
 
 Tests run against a real PostgreSQL database
-(`TEST_DATABASE_URL=postgres://user:pass@localhost:5432/biramail_test`); CI uses a postgres:16
-service.
+(`TEST_DATABASE_URL=postgres://user:pass@localhost:5432/biramail_test`); CI uses
+postgres:19 and, for installs not upgraded yet, postgres:16.
 
 Conventions:
 
