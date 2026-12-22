@@ -204,4 +204,96 @@ describe('SDK', () => {
     expect((await mail.broadcasts.cancel(b?.id ?? '')).data?.broadcast.status).toBe('canceled')
     expect((await mail.contacts.remove('bob@example.com')).error).toBeNull()
   })
+  it('reads and answers stored mail, and manages account settings', async () => {
+    const mail = await client()
+    const app = await mail.app.get()
+    expect(app.data?.app.slug).toBe('shop')
+
+    const { data: created } = await mail.accounts.create({ localPart: 'ayse' })
+    const accountId = created?.account.id ?? ''
+    const box = mail.mailbox(accountId)
+
+    const raw = [
+      'From: Mert <mert@example.com>',
+      `To: ayse@${DOMAIN}`,
+      'Subject: Fatura',
+      'Message-ID: <fatura-1@example.com>',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary=b',
+      '',
+      '--b',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Faturan ekte.',
+      '--b',
+      'Content-Type: text/plain; name=fatura.txt',
+      'Content-Disposition: attachment; filename=fatura.txt',
+      '',
+      'toplam 42',
+      '--b--',
+      '',
+    ].join('\r\n')
+    const imported = await box.import(raw, { keywords: ['$seen'] })
+    expect(imported.error).toBeNull()
+    const id = imported.data?.message.id ?? ''
+
+    const folders = await box.folders()
+    expect(folders.data?.mailboxes.some((m) => m.role === 'inbox')).toBe(true)
+    const list = await box.list({ mailbox: 'inbox', q: 'fatura' })
+    expect(list.data?.messages.map((m) => m.id)).toEqual([id])
+    const unread = await box.list({ unread: true })
+    expect(unread.data?.messages).toEqual([])
+
+    const got = await box.get(id)
+    expect(got.data?.message.text).toContain('Faturan ekte.')
+    expect(got.data?.message.attachments[0]?.filename).toBe('fatura.txt')
+    const file = await box.attachment(id, 0)
+    expect(Buffer.from(file.data ?? []).toString()).toContain('toplam 42')
+    const original = await box.raw(id)
+    expect(Buffer.from(original.data ?? []).toString()).toContain('Subject: Fatura')
+
+    const flagged = await box.update(id, { keywords: ['$seen', '$flagged'] })
+    expect(flagged.data?.message.keywords).toContain('$flagged')
+    const thread = await box.thread(got.data?.message.thread_id ?? '')
+    expect(thread.data?.messages).toHaveLength(1)
+
+    const reply = await box.reply(id, { text: 'Teşekkürler', mode: 'draft' })
+    expect(reply.data?.draft?.subject).toBe('Re: Fatura')
+    const draft = await box.createDraft({ to: ['mert@example.com'], subject: 'Not', text: 'x' })
+    expect(draft.data?.draft?.id).toBeTruthy()
+
+    expect((await box.remove(id)).error).toBeNull()
+    expect((await box.get(id)).error?.statusCode).toBe(404)
+
+    const vacation = await mail.vacation.set(accountId, {
+      enabled: true,
+      subject: 'Tatildeyim',
+      textBody: 'Pazartesi dönerim',
+    })
+    expect(vacation.data?.vacation.enabled).toBe(true)
+    expect((await mail.vacation.get(accountId)).data?.vacation.subject).toBe('Tatildeyim')
+
+    const rules = await mail.rules.set(accountId, [
+      {
+        conditions: [{ field: 'subject', op: 'contains', value: 'fatura' }],
+        actions: [{ type: 'flag' }],
+      },
+    ])
+    expect(rules.data?.rules[0]?.id).toBeTruthy()
+    expect((await mail.rules.get(accountId)).data?.rules).toHaveLength(1)
+
+    expect((await mail.catchAll.set(DOMAIN, accountId)).error?.statusCode).toBe(403)
+    await t.admin('PATCH', `/admin/apps/${app.data?.app.id}`, { features: { catch_all: true } })
+    const catchAll = await mail.catchAll.set(DOMAIN, accountId)
+    expect(catchAll.data?.catch_all.account_id).toBe(accountId)
+    expect((await mail.catchAll.list()).data?.catch_all).toHaveLength(1)
+    expect((await mail.catchAll.remove(DOMAIN)).error).toBeNull()
+
+    const hook = await mail.webhooks.create({
+      url: 'https://hooks.example.com/x',
+      events: ['email.delivered'],
+    })
+    const deliveries = await mail.webhooks.deliveries(hook.data?.webhook.id ?? '', { limit: 5 })
+    expect(deliveries.data?.deliveries).toEqual([])
+  })
 })
