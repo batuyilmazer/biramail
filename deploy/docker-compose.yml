@@ -12,6 +12,9 @@ services:
   app:
     image: ghcr.io/batuyilmazer/biramail:${BIRAMAIL_TAG:?BIRAMAIL_TAG is not set}
     restart: unless-stopped
+    # Runs as a normal user on high ports, so it needs no kernel privileges at all.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     env_file: app.env
     environment:
       PORT: "3000"
@@ -94,6 +97,7 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    security_opt: [no-new-privileges:true]
     env_file: db.env
     volumes:
       - biramail-pg:/var/lib/postgresql/data
@@ -109,6 +113,7 @@ services:
   rspamd:
     image: rspamd/rspamd:4.3
     restart: unless-stopped
+    security_opt: [no-new-privileges:true]
     depends_on: [redis]
     environment:
       # Spamhaus DQS key (free, https://www.spamhaus.com/free-trial/). Spamhaus refuses
@@ -150,6 +155,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    security_opt: [no-new-privileges:true]
     command: redis-server --save 300 10 --maxmemory 200mb --maxmemory-policy allkeys-lru
     volumes:
       - biramail-redis:/data

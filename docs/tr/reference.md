@@ -403,7 +403,7 @@ dolduysa, mail yine hesaba konur). `"forwarding": null` kapatır. Hesap başına
   üstüne uygulama alan adının DKIM imzası eklenir. Gönderim normal giden kuyruktan geçer: günlük
   limit, ısınma temposu ve suppression listesi geçerlidir.
 - Zarf göndericisi SRS ile yeniden yazılır (`SRS0=hash=tt=domain=local@<uygulama alan adı>`), böylece
-  sonraki sunucuda SPF geçer. Anahtar `SRS_SECRET` (yoksa `ADMIN_TOKEN`'dan türetilir), adresler 21
+  sonraki sunucuda SPF geçer. Anahtar `SRS_SECRET` (yoksa `LINK_SECRET`'tan türetilir), adresler 21
   gün geçerlidir. Geçerli SRS adresine gelen geri dönüşler kabul edilip atılır, sahte olanlar `550`.
 - Gelen kimlik doğrulama açıksa (`SMTP_INBOUND_AUTH`) yönlendirilen kopyaya bir ARC seti eklenir
   (RFC 8617; `ARC-Seal`, `ARC-Message-Signature`, `ARC-Authentication-Results`), alan adının DKIM
@@ -469,6 +469,7 @@ Değerler Batu'nun onayladığı ısınma planından (15 Aralık 2026) gelir ve 
 | `OUTBOUND_PROVIDER_HOURLY_FRACTION` | `0.1` | Gmail, Microsoft ve Yahoo'ya saatte en çok günlük tavanın bu kadarı |
 | `OUTBOUND_PROVIDER_CONNECTIONS` | `2` | Sağlayıcı başına eş zamanlı SMTP oturumu |
 | `OUTBOUND_IPV4_ONLY` | `true` | Yalnızca IPv4 ile bağlan (itibar tek adreste birikir) |
+| `OUTBOUND_ALLOW_PRIVATE` | `false` | MX'i özel ağ adresinde olan alıcılara da bağlan (kendi ağındaki mail sunucusu) |
 
 Tavan dolunca mail düşürülmez, kuyrukta bekler; bu bekleme deneme sayılmaz (deneme sayısı ve olay kaydı artmaz).
 Bir sağlayıcı `421` veya `4.7.x` (Gmail 4.7.28, Microsoft S3150) dönerse o sağlayıcıya
@@ -784,7 +785,7 @@ ayrı `contact.*` olayı gitmez.
 (kişi `unsubscribed` olur, transactional mailler etkilenmez, B3) ve "yeniden abone ol" sunar.
 `/p/<token>/unsubscribe?topic=<id>&b=<bülten>` tek tık çıkış adresidir (RFC 8058 `List-Unsubscribe-Post`
 ile POST); `topic` varsa yalnız o konudan, yoksa tüm bültenlerden çıkarır. Linkler imzalıdır
-(ADMIN_TOKEN'dan türetilen anahtar), tablo tutulmaz. Bültenler bu linkleri her mailin altına koyar.
+(`LINK_SECRET`, yoksa `ADMIN_TOKEN`'dan türetilen anahtar), tablo tutulmaz. Bültenler bu linkleri her mailin altına koyar.
 
 ## Mail özellikleri (Aralık 2026)
 
@@ -795,7 +796,8 @@ Mail istemcileri sunucu ayarlarını kendileri bulur: Thunderbird `GET /mail/con
 `GET /mobileconfig?email=ali@bira.pizza` profili. Alan adının MTA-STS politikası
 `https://mta-sts.<alan>/.well-known/mta-sts.txt` adresinden sunulur (`MTA_STS_MODE`
 `none|testing|enforce`, varsayılan `testing`); TLS raporları `tls-reports@<ana alan>` ve
-`POST /tlsrpt` ile alınıp loglanır ve saklanır. Alan adı DNS listesine isteğe bağlı SRV ve
+`POST /tlsrpt` ile alınıp loglanır ve saklanır; yalnızca bizim alan adlarımızla ilgili raporlar
+kabul edilir. Alan adı DNS listesine isteğe bağlı SRV ve
 `_smtp._tls` kayıtları eklendi. Giden tarafta işçi karşı alan adının MTA-STS politikasına uyar
 (`OUTBOUND_MTA_STS`, `enforce` politikada yalnız eşleşen MX ve zorunlu TLS).
 
@@ -897,12 +899,22 @@ varsayılanı (`PATCH /admin/apps/:id {"tracking": {...}}`). Yalnız HTML gövde
 `email.opened`/`email.clicked` (`machine: true` tarayıcı/güvenlik tarayıcısı şüphesi). Kod ya da
 giriş linki taşıyan mailler (doğrulama, şifre sıfırlama, magic link, davet) hiçbir zaman izlenmez.
 
+## Sunucudaki gizli anahtarlar
+
+| Ayar | Varsayılan | Etki |
+|---|---|---|
+| `LINK_SECRET` | `ADMIN_TOKEN` | Çıkış, takip ve abonelik linklerini imzalar. Çalışan bir kurulumda önce şu anki `ADMIN_TOKEN` değerini yaz, sonra token'ı değiştir; böylece gönderilmiş maillerdeki linkler bozulmaz |
+| `DATA_ENCRYPTION_KEY` | boş | DKIM özel anahtarlarını ve webhook sırlarını veritabanında AES-256-GCM ile şifreler. Var olanlar sonraki açılışta şifrelenir. Anahtarı veritabanından ayrı da yedekle: kaybolursa bu sırlar okunamaz ve servis açılmaz. Bu ayardan önceki sürümler şifreli değerleri okuyamaz |
+
+Yeni kurulumda `biramail setup` ikisini de üretir. Bir posta kutusunun şifresi değişince o şifreyle
+kurulmuş AI (MCP) bağlantıları kapanır; yöneticinin panelden verdikleri kalır.
+
 ## Admin paneli ve loglar
 
 Panel: `https://api.mail.bira.pizza/console` (eski `/admin/ui` buraya yönlenir). Admin ve misafirler
 aynı paneli kullanır, ekranlar role göre değişir. Admin girişi `ADMIN_TOKEN` ile yapılır. Tarayıcıya 12 saatlik,
 HttpOnly ve SameSite=Strict bir oturum çerezi verilir; token'ın kendisi çerezde tutulmaz. Token
-değişince tüm oturumlar düşer. Aynı istemciden (IPv4 adresi ya da IPv6 /64) 15 dakikada 10 hatalı
+değişince tüm oturumlar düşer; çıkış yapınca o oturum sunucuda da biter. Aynı istemciden (IPv4 adresi ya da IPv6 /64) 15 dakikada 10 hatalı
 denemeden sonra giriş kilitlenir; özel ağ adreslerinde (Docker ağ geçidi, birçok kişi olabilir) sınır 100'dür.
 E-posta ile giriş linki de aynı istemciden 15 dakikada en fazla 10 kez istenebilir.
 

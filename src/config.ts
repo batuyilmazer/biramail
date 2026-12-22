@@ -73,7 +73,25 @@ const ConfigSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
-  /** Key for SRS bounce addresses of forwarded mail. Unset: derived from ADMIN_TOKEN. */
+  /** Let outbound mail connect to private addresses (an MX on your own network). */
+  OUTBOUND_ALLOW_PRIVATE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /**
+   * Signs unsubscribe, tracking and subscription links. Unset: ADMIN_TOKEN, and then changing
+   * the token breaks the links in mail already sent.
+   */
+  LINK_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(32).optional()),
+  /**
+   * Encrypts DKIM private keys and webhook secrets in the database. Existing ones are encrypted
+   * at the next start. Losing the key makes them unreadable.
+   */
+  DATA_ENCRYPTION_KEY: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.string().min(32).optional(),
+  ),
+  /** Key for SRS bounce addresses of forwarded mail. Unset: derived from LINK_SECRET. */
   SRS_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
   /** Most forwarding addresses per account. */
   /**

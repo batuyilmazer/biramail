@@ -48,12 +48,26 @@ describe('setup plan', () => {
     })
     const app2 = parseEnv(again.app)
     expect(app2.get('ADMIN_TOKEN')).toBe(app.get('ADMIN_TOKEN'))
+    for (const k of ['LINK_SECRET', 'DATA_ENCRYPTION_KEY']) {
+      expect(app2.get(k)).toHaveLength(48)
+      expect(app2.get(k)).toBe(app.get(k))
+    }
     expect(app2.get('DATABASE_URL')).toBe(app.get('DATABASE_URL'))
     expect(app2.get('LOG_LEVEL')).toBe('debug')
     expect(parseEnv(again.compose).get('COMPOSE_FILE')).toBe(
       'docker-compose.yml:compose.traefik.yml',
     )
     expect(parseEnv(again.compose).get('TRAEFIK_ACME_DIR')).toBe('/srv/t')
+  })
+
+  it('keeps links valid and encryption off on installs from before those settings', () => {
+    const r = resolveAnswers({ domain: 'example.com', proxy: 'none' })
+    const app = parseEnv(buildInstallFiles(r, empty()).app)
+    app.delete('LINK_SECRET')
+    app.delete('DATA_ENCRYPTION_KEY')
+    const app2 = parseEnv(buildInstallFiles(r, { ...empty(), app }).app)
+    expect(app2.get('LINK_SECRET')).toBe(app.get('ADMIN_TOKEN'))
+    expect(app2.has('DATA_ENCRYPTION_KEY')).toBe(false)
   })
 
   it('reports every bad answer at once', () => {

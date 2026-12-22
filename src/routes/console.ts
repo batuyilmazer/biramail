@@ -151,15 +151,15 @@ export function consoleRoutes(deps: {
     return c.redirect(next ?? '/console')
   }
   const owner = async (c: Context): Promise<RevealOwner | null> => {
-    if (adminSessions.verify(getCookie(c, ADMIN_COOKIE))) return { role: 'admin' }
-    const passId = guestSessions.verify(getCookie(c, GUEST_COOKIE))
+    if (await adminSessions.verify(getCookie(c, ADMIN_COOKIE))) return { role: 'admin' }
+    const passId = await guestSessions.verify(getCookie(c, GUEST_COOKIE))
     if (!passId) return null
     const pass = await passes.get(passId).catch(() => null)
     return pass && passUsable(pass) ? { role: 'guest', passId } : null
   }
   const role = async (c: Context): Promise<'admin' | 'guest' | null> => {
-    if (adminSessions.verify(getCookie(c, ADMIN_COOKIE))) return 'admin'
-    const passId = guestSessions.verify(getCookie(c, GUEST_COOKIE))
+    if (await adminSessions.verify(getCookie(c, ADMIN_COOKIE))) return 'admin'
+    const passId = await guestSessions.verify(getCookie(c, GUEST_COOKIE))
     if (!passId) return null
     const pass = await passes.get(passId).catch(() => null)
     return pass && passUsable(pass) ? 'guest' : null
@@ -298,7 +298,9 @@ export function consoleRoutes(deps: {
         logger.info('api key revealed', { label: got.label, role: who.role })
         return page(c, revealHtml({ token, label: got.label, secret: got.secret }), html)
       })
-      .post('/logout', (c) => {
+      .post('/logout', async (c) => {
+        await adminSessions.revoke(getCookie(c, ADMIN_COOKIE))
+        await guestSessions.revoke(getCookie(c, GUEST_COOKIE))
         deleteCookie(c, ADMIN_COOKIE, { path: '/' })
         deleteCookie(c, GUEST_COOKIE, { path: '/console' })
         return c.redirect('/console/login')

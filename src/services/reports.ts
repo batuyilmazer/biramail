@@ -1,8 +1,13 @@
 import { and, desc, eq, gte, type SQL, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { dmarcReports, tlsReports } from '../db/schema.js'
+import { baseDomain } from '../lib/base-domain.js'
 import type { TlsReportSummary } from '../protocols/mta-sts.js'
 import { type DmarcReport, dmarcTotals } from '../reports/dmarc.js'
+import { appForDomain } from './domains.js'
+
+/** A report covers one day and one domain; real ones hold a handful of policies. */
+const MAX_TLS_POLICIES = 100
 
 const date = (s: string) => {
   const d = new Date(s)
@@ -12,6 +17,23 @@ const date = (s: string) => {
 /** Stores DMARC aggregate and TLS reports and answers the panel's report screens. */
 export class ReportService {
   constructor(private readonly db: Db) {}
+
+  /** Whether mail of the domain is handled here; anyone can send reports about any domain. */
+  async covers(domain: string): Promise<boolean> {
+    const d = domain.toLowerCase().replace(/\.$/, '')
+    return d === baseDomain() || (await appForDomain(this.db, d)) !== null
+  }
+
+  /** The report with only the policies of our domains, or null when none is ours. */
+  async ownPolicies(r: TlsReportSummary): Promise<TlsReportSummary | null> {
+    const own = new Set<string>()
+    for (const domain of new Set(r.policies.slice(0, MAX_TLS_POLICIES).map((p) => p.domain))) {
+      if (await this.covers(domain)) own.add(domain)
+    }
+    return own.size === 0
+      ? null
+      : { ...r, policies: r.policies.slice(0, MAX_TLS_POLICIES).filter((p) => own.has(p.domain)) }
+  }
 
   /** Saves a report; a report sent twice (same organization and id) is stored once. */
   async saveDmarc(r: DmarcReport): Promise<boolean> {
