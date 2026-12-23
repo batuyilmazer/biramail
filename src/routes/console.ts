@@ -18,7 +18,8 @@ import {
   type GuestSessions,
   SESSION_TTL_SECONDS,
 } from '../admin/session.js'
-import { t } from '../i18n/index.js'
+import { t, tf } from '../i18n/index.js'
+import { baseDomain } from '../lib/base-domain.js'
 import { safeEqual } from '../lib/crypto.js'
 import { ApiError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
@@ -226,7 +227,12 @@ export function consoleRoutes(deps: {
               ? t('Invalid invite code.')
               : err.code === 'pass_bound'
                 ? t('This invite code was already used. Ask for a sign-in link by email.')
-                : t('Another invite is bound to this email.')
+                : err.code === 'own_email_required'
+                  ? tf(
+                      'Enter your own email address. Addresses ending in {domain} are not accepted here. Your code is still unused.',
+                      { domain: baseDomain() ?? '' },
+                    )
+                  : t('Another invite is bound to this email.')
           return loginPage(c, { error }, 401, next)
         }
       })

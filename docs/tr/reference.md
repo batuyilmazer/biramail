@@ -637,7 +637,8 @@ sayısı, izin verilen özellikler, uygulama başına günlük limit ve hesap ta
 adres izni, son geçerlilik tarihi ve not. Kod (`BIRA-XXXX-XXXX-XXXX-XXXX`) yalnız oluştururken bir
 kez gösterilir, veritabanında özeti tutulur.
 
-Misafir `/console/login`'de kodu ve e-postasını girer; kod o e-postaya bağlanır ve bir daha kodla
+Misafir `/console/login`'de kodu ve kendi e-postasını girer (ana alan adı ve alt alan adlarındaki
+adresler kabul edilmez, kod kullanılmamış kalır); kod o e-postaya bağlanır ve bir daha kodla
 girilemez. Sonraki girişlerde e-postasına giriş bağlantısı gider (`BASE_DOMAIN_APP` uygulamasının magic
 link'i, 15 dakika geçerli, tek kullanımlık). Bu bağlantılar için giden posta açık olmalı.
 

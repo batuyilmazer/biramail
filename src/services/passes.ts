@@ -3,6 +3,7 @@ import { and, count, desc, eq, isNotNull, lt, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.js'
 import { type App, apps, type Pass, passes } from '../db/schema.js'
+import { baseDomain, isUnderBase } from '../lib/base-domain.js'
 import { sha256Hex } from '../lib/crypto.js'
 import { ApiError, conflict, forbidden, notFound } from '../lib/errors.js'
 import { APP_FEATURES, type AppFeatures, appFeatures, featurePatchSchema } from '../lib/features.js'
@@ -194,6 +195,15 @@ export class PassService {
   /** First login: binds the code to the email. Later logins go by magic link. */
   async bindCode(code: string, rawEmail: string): Promise<Pass> {
     const email = rawEmail.trim().toLowerCase()
+    // Sign-in links go to this address, so it must be one the guest already has elsewhere: on
+    // our own domains it could be a mailbox that does not exist or belongs to someone else.
+    if (isUnderBase(email.slice(email.lastIndexOf('@') + 1))) {
+      throw new ApiError(
+        422,
+        'own_email_required',
+        `Use your own email address, not one ending in ${baseDomain()}`,
+      )
+    }
     const [pass] = await this.db
       .select()
       .from(passes)

@@ -55,6 +55,7 @@ async function connectGuest(email: string, features: Record<string, boolean> = A
   const start = await (await t.app.request(consent)).text()
   // The invite code goes straight into the first page.
   expect(start).toContain('action="/console/login/pass"')
+  expect(start).toContain('are not accepted')
   const login = await form('/console/login/pass', { code: invite, email, next: consent })
   expect(login.headers.get('location')).toBe(consent)
   const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? ''

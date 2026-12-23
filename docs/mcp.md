@@ -30,8 +30,8 @@ mail and reading mailboxes are left out on purpose.
 ### One connection for a guest
 
 A developer invite and one MCP connection cover everything a guest needs. The assistant adds
-`https://<api host>/mcp`; the browser opens once, the guest types the invite code and an email
-address, and allows "All my apps". From then on the assistant can, in the same connection:
+`https://<api host>/mcp`; the browser opens once, the guest types the invite code and their own
+email address (not one on the server's base domain), and allows "All my apps". From then on the assistant can, in the same connection:
 
 1. set up an app: `setup_app` (with `deliver: "chat"` when it writes the API key into the project
    itself, for the [SDK](quickstart.md));
