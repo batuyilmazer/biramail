@@ -41,7 +41,7 @@ ${msg}
 <button type="submit" class="btn primary">${t('Send link')}</button>
 </form>
 <div class="card login-more">
-<details><summary>${t('First sign-in with an invite code')}</summary>
+<details open><summary>${t('First sign-in with an invite code')}</summary>
 <form method="post" action="/console/login/pass" class="login-card">${next}
 <p class="muted">${t('The code is bound to this email; later sign-ins use an email link.')}</p>
 <label class="field"><span>${t('Invite code')}</span><input name="code" autocomplete="off" required placeholder="BIRA-XXXX-XXXX-XXXX-XXXX"></label>

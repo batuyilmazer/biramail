@@ -39,7 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/batuyilmazer/biramail/main/install.
   developer passes for friends who build on your server.
 - **MCP server** at `/mcp`, with OAuth. AI assistants can set up and manage apps, or connect to a
   single mailbox to search, read and draft replies. Sending from a connected mailbox is off until
-  you allow it, and has a daily limit. Apps can also open mailboxes for their own AI agents
+  you allow it, and has a daily limit. For a guest, one connection does it all: set up apps, open
+  mailboxes, read and send their mail. Apps can also open mailboxes for their own AI agents
   ([docs/mcp.md](docs/mcp.md)).
 - **Newsletters.** Contacts, segments, topics, signup forms and broadcasts in Resend's model, plus
   stored templates ([docs/newsletters.md](docs/newsletters.md)).
