@@ -2184,7 +2184,7 @@ paths:
       operationId: claimAddress
       tags: [Addresses]
       summary: Claim a send address on the base domain
-      description: Needs `base_domain_access` on the app. An address belongs to a single app.
+      description: Needs `base_domain_access` on the app. An address belongs to a single app. Apps opened with a developer invite cannot claim official-looking names such as `noreply` or `support` (422 `reserved_address`).
       requestBody:
         required: true
         content:

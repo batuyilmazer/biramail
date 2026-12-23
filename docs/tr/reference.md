@@ -136,6 +136,9 @@ Yönetici başka bir app'e `PATCH /admin/apps/:id { "base_domain_access": true }
 "domain": "bira.pizza" }` ile `@bira.pizza` hesabı açabilir ve bu adreslerden gönderebilir. Adresler
 tektir, aynı ad iki app'te açılamaz. İzin kaldırılırsa o hesaplara mail teslim edilmez.
 
+Resmi görünen adlar (`noreply`, `iletisim`, `hr`, `support`...) davet koduyla açılan app'lere kapalıdır
+(422 `reserved_address`); yöneticinin kendi app'leri kullanabilir. Liste: `src/lib/reserved-addresses.ts`.
+
 İzinli bir app `@bira.pizza`'dan yalnız **elindeki** adreslerle gönderebilir: o adreste bir hesabı
 olmalı ya da adresi `POST /v1/addresses { local_part }` ile gönderim adresi olarak ayırmış olmalı
 (`noreply@bira.pizza` gibi, posta kutusu açmadan). Bir adres tek app'e aittir: başka app onu ayıramaz,

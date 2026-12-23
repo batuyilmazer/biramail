@@ -275,4 +275,60 @@ describe('developer passes', () => {
     const reused = await t.app.request(`/console/login/verify?token=${token}`)
     expect(reused.status).toBe(401)
   })
+
+  it('keeps official-looking base domain addresses from guests, not from the operator', async () => {
+    const { code } = await createPass({ base_domain_access: true })
+    const guest = await guestLogin(code, 'veli@example.org')
+    const free = async (local: string) =>
+      (
+        (await (await guest('GET', `/setup/address?local_part=${local}`)).json()) as {
+          available: boolean
+        }
+      ).available
+    expect(await free('noreply')).toBe(false)
+    expect(await free('no-reply')).toBe(false)
+    expect(await free('iletisim')).toBe(false)
+    expect(await free('veli.ai')).toBe(true)
+
+    const refused = await guest('POST', '/setup', {
+      slug: 'veli',
+      name: 'Veli',
+      base_addresses: ['hr'],
+    })
+    expect(refused.status).toBe(422)
+    const made = await guest('POST', '/setup', {
+      slug: 'veli',
+      name: 'Veli',
+      base_addresses: ['veli.ai'],
+    })
+    expect(made.status).toBe(201)
+    const { app, api_key } = (await made.json()) as {
+      app: { id: string }
+      api_key: { key: string }
+    }
+
+    const v1 = (path: string, body: unknown) =>
+      t.app.request(path, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${api_key.key}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const claim = await v1('/v1/addresses', { local_part: 'i.t' })
+    expect(claim.status).toBe(422)
+    expect(await claim.json()).toMatchObject({ error: { code: 'reserved_address' } })
+    const box = await v1('/v1/accounts', { local_part: 'support', domain: BASE })
+    expect(box.status).toBe(422)
+    expect(await box.json()).toMatchObject({ error: { code: 'reserved_address' } })
+    expect((await v1('/v1/accounts', { local_part: 'veli.ai', domain: BASE })).status).toBe(201)
+    // On its own domain the app may use any name.
+    expect((await v1('/v1/accounts', { local_part: 'support' })).status).toBe(201)
+    expect(app.id).toBeTruthy()
+
+    const own = await t.admin('POST', '/admin/setup', {
+      slug: 'own',
+      name: 'Own',
+      base_addresses: ['noreply'],
+    })
+    expect(own.status).toBe(201)
+  })
 })
