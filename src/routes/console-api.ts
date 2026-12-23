@@ -137,7 +137,7 @@ export function consoleApiRoutes(deps: {
   })
   router.get('/setup/address', async (c) => {
     const q = parseWith(AddressQuery, c.req.query())
-    return c.json(await addresses.availability(null, q.local_part))
+    return c.json(await addresses.availability(null, q.local_part, { guest: true }))
   })
   router.post('/setup', async (c) => {
     const pass = c.get('pass')
