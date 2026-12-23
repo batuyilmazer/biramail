@@ -16,6 +16,7 @@ import { assertFeature, hasFeature } from '../lib/features.js'
 import { RESERVED_LOCAL_PARTS } from '../lib/local-part.js'
 import { hashPassword } from '../lib/password.js'
 import { cleanTag, splitPlus } from '../lib/plus.js'
+import { assertBaseAddressAllowed } from '../lib/reserved-addresses.js'
 import { appForDomain, assertOwnAddress, mayUseBaseDomain } from './domains.js'
 import type { MessageStore } from './messages.js'
 import { quotaLimit } from './quota.js'
@@ -59,6 +60,7 @@ export class AccountService {
       await assertOwnAddress(this.db, app, `x@${domain}`, 'domain', { domainOnly: true })
     }
     if (domain === baseDomain()) {
+      assertBaseAddressAllowed(app, input.localPart)
       // A base domain address another app holds for sending cannot become a mailbox here.
       const [held] = await this.db
         .select({ appId: baseAddresses.appId })

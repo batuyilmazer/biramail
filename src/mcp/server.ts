@@ -5,10 +5,12 @@ import { parseApiKey } from '../lib/api-key.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { brandName } from '../lib/brand.js'
 import { safeEqual, sha256Hex } from '../lib/crypto.js'
+import type { AppFeatures } from '../lib/features.js'
 import type { Logger } from '../lib/logger.js'
 import { INTERNAL_APP } from '../middleware/auth.js'
 import type { AppService } from '../services/apps.js'
 import { isPassToken, type PassTokenService } from '../services/pass-tokens.js'
+import { passFeatures } from '../services/passes.js'
 import type { SecretReveals } from '../services/secret-reveals.js'
 import { developerGuide, GUIDE_URI, setupPrompt } from './guide.js'
 import { type ApiCall, type MailboxGrant, type McpScope, registerTools } from './tools.js'
@@ -20,6 +22,8 @@ export interface McpIdentity {
   subject?: string
   /** App scope: the API key itself (forwarded to /v1). Unset for OAuth tokens. */
   apiKey?: string
+  /** Guest: the features the pass allows. */
+  features?: AppFeatures
   /** Mailbox scope: the one mailbox, and the grant's send permission (decision A3). */
   mailbox?: MailboxGrant
 }
@@ -57,7 +61,7 @@ export function mcpRoutes(deps: {
     if (safeEqual(token, deps.adminToken)) return { scope: 'admin' }
     if (isPassToken(token)) {
       const pass = await deps.passTokens.verify(token)
-      return pass ? { scope: 'guest', subject: pass.id } : null
+      return pass ? { scope: 'guest', subject: pass.id, features: passFeatures(pass) } : null
     }
     const parsed = parseApiKey(token)
     if (parsed) {
@@ -119,7 +123,9 @@ export function mcpRoutes(deps: {
                 } `
               : id.scope === 'app'
                 ? 'You act as one app (its API key): send mail, manage its mailboxes, domains and webhooks.'
-                : 'You manage apps (setup_app sets up a whole app in one call). ') +
+                : id.scope === 'guest'
+                  ? 'This one connection is enough for everything: set up apps (setup_app does a whole app in one call), open mailboxes (create_account), and read and send mail in them (list_messages, reply_message, send_email with the app_id). Do not add a second MCP connection. Send only what the person asked for. When you write the API key into project code or an env file yourself, for the SDK, call setup_app or create_api_key with deliver: "chat". '
+                  : 'You manage apps (setup_app sets up a whole app in one call). ') +
             `Read ${GUIDE_URI} for the API.`,
         },
       )
@@ -134,7 +140,7 @@ export function mcpRoutes(deps: {
               return `${deps.apiUrl}/console/reveal/${reveals.stash(secret, label, owner)}`
             }
           : undefined
-      registerTools(server, id.scope, callerFor(id), id.mailbox, reveal)
+      registerTools(server, id.scope, callerFor(id), id.mailbox, reveal, id.features)
       server.registerResource(
         'guide',
         GUIDE_URI,

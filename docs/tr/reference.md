@@ -136,6 +136,9 @@ Yönetici başka bir app'e `PATCH /admin/apps/:id { "base_domain_access": true }
 "domain": "bira.pizza" }` ile `@bira.pizza` hesabı açabilir ve bu adreslerden gönderebilir. Adresler
 tektir, aynı ad iki app'te açılamaz. İzin kaldırılırsa o hesaplara mail teslim edilmez.
 
+Resmi görünen adlar (`noreply`, `iletisim`, `hr`, `support`...) davet koduyla açılan app'lere kapalıdır
+(422 `reserved_address`); yöneticinin kendi app'leri kullanabilir. Liste: `src/lib/reserved-addresses.ts`.
+
 İzinli bir app `@bira.pizza`'dan yalnız **elindeki** adreslerle gönderebilir: o adreste bir hesabı
 olmalı ya da adresi `POST /v1/addresses { local_part }` ile gönderim adresi olarak ayırmış olmalı
 (`noreply@bira.pizza` gibi, posta kutusu açmadan). Bir adres tek app'e aittir: başka app onu ayıramaz,
@@ -547,15 +550,21 @@ HTTP, oturumsuz, resmi TypeScript SDK v2). Bearer anahtar kimliği ve araçları
 | Anahtar | Kapsam | Araçlar (örnek) |
 | --- | --- | --- |
 | `ADMIN_TOKEN` | admin | `setup_app`, `list_apps`, `update_app` (`status: active` askıdaki app'i açar), `get_app_usage`, anahtar/alan adı/adres/webhook, `search_logs`, `log_stats`, `overview`, `outbound_queue`, `retry_outbound`, `cancel_outbound`, `list_suppressions`, `delete_suppression`, `check_blocklists`, `dmarc_reports`, `tls_reports`, `list_all_accounts`, `set_account_quota`, `pause_sending`, `create_pass`, `get_pass`, `update_pass` |
-| `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass` |
+| `bmg_...` (konsolun MCP sayfasında misafirin ürettiği) | misafir | yöneticinin uygulama araçları, yalnız kendi uygulamaları ve davet tavanlarıyla, `my_pass`; ayrıca kendi uygulamalarında mail araçları, `send_email`, `get_email`, `list_emails` |
 | `bm_...` (uygulama API anahtarı) | uygulama | `send_email`, `get_email`, `list_templates`, `save_template`, hesaplar, mail araçları (aşağıda), alan adları, webhook'lar, magic link, davet kodu, adresler, kişiler, konular, segmentler, bültenler (`send_broadcast` yıkıcı işaretli) |
 | `bmo_...` tek kutu izni | tek posta kutusu | `get_mailbox` ve o kutunun mail araçları |
 
 Admin ve misafir bağlantıları uygulama anahtarının yönetim araçlarını `app_id` ile alır: hesap
 ayarları ve yönlendirme (`update_account`), silmeler (`delete_account`, `delete_webhook`,
 `delete_domain`, `release_address`), şablonlar, kişiler, konular, segmentler, bültenler, davet
-kodları; admin ayrıca `get_warmup` / `update_warmup`. Mail okuma ve gönderme bu bağlantılarda
-bilerek yoktur (karar A2): AI'nın mail okuması için tek uygulama ya da tek kutu izni gerekir.
+kodları; admin ayrıca `get_warmup` / `update_warmup`. Mail okuma ve gönderme admin bağlantısında
+bilerek yoktur (karar A2): orada AI'nın mail okuması için tek uygulama ya da tek kutu izni gerekir.
+
+Misafire tek bağlantı ve tek davet kodu yeter: tarayıcıda bir kez davet koduyla girip "Tüm
+uygulamalarım" iznini verir; AI aynı bağlantıyla uygulama kurar, SDK için API anahtarı alır, kutu
+açar, mail okur ve gönderir (yalnız misafirin kendi uygulamalarında, uygulamanın günlük limitiyle).
+Askıdaki uygulama gönderemez ve değiştirilemez. Davetin izin vermediği özelliklerin araçları
+listelenmez; liste, bazı istemcilerin sunucu başına 100 araç sınırının altında kalır.
 
 `create_api_key` ve `setup_app` anahtar yetkisini seçer (`access: send | read | full` ya da tam
 `permissions` listesi). Yeni anahtar varsayılan olarak sohbete düşmez (`deliver: "link"`): sonuçta

@@ -7,7 +7,7 @@ import type { Db } from '../db/client.js'
 import type { App, Pass } from '../db/schema.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { probeSubdomain } from '../lib/dns-check.js'
-import { ApiError, notFound, unauthorized } from '../lib/errors.js'
+import { ApiError, forbidden, notFound, unauthorized } from '../lib/errors.js'
 import { APP_FEATURES, featurePatchSchema } from '../lib/features.js'
 import { localPartSchema } from '../lib/local-part.js'
 import { permissions, presets } from '../lib/scopes.js'
@@ -68,7 +68,7 @@ export function consoleApiRoutes(deps: {
   oauth: OAuthService
   mxHost: string
   resolver?: DomainResolver
-  /** The tenant routers (accounts, messages, domains, webhooks, addresses), by path. */
+  /** The tenant routers (accounts, messages, domains, webhooks, addresses, emails), by path. */
   tenant: [string, Hono<AppEnv>][]
 }) {
   const { db, guestSessions, passes, apps, setup, addresses } = deps
@@ -137,7 +137,7 @@ export function consoleApiRoutes(deps: {
   })
   router.get('/setup/address', async (c) => {
     const q = parseWith(AddressQuery, c.req.query())
-    return c.json(await addresses.availability(null, q.local_part))
+    return c.json(await addresses.availability(null, q.local_part, { guest: true }))
   })
   router.post('/setup', async (c) => {
     const pass = c.get('pass')
@@ -224,7 +224,12 @@ export function consoleApiRoutes(deps: {
 
   // The guest acts as one of its apps through the same tenant routers as the API.
   router.use('/apps/:appId/v1/*', async (c, next) => {
-    c.set('app', await ownApp(c.get('pass'), c.req.param('appId')))
+    const app = await ownApp(c.get('pass'), c.req.param('appId'))
+    // Like the API: a suspended app sends and changes nothing. Its guest may still look.
+    if (app.status !== 'active' && c.req.method !== 'GET') {
+      throw forbidden('This app is suspended')
+    }
+    c.set('app', app)
     await next()
   })
   for (const [path, routes] of deps.tenant) router.route(`/apps/:appId/v1${path}`, routes)

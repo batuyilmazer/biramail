@@ -3,6 +3,7 @@ import type { Db } from '../db/client.js'
 import { type App, type BaseAddress, baseAddresses, mailAccounts } from '../db/schema.js'
 import { baseDomain } from '../lib/base-domain.js'
 import { ApiError, conflict, forbidden, notFound } from '../lib/errors.js'
+import { assertBaseAddressAllowed, isReservedBaseAddress } from '../lib/reserved-addresses.js'
 
 const PG_UNIQUE_VIOLATION = '23505'
 const isUniqueViolation = (err: unknown) => {
@@ -39,10 +40,14 @@ export class BaseAddressService {
     return base
   }
 
-  /** Whether `<local>@<base>` is free for `app` (or already the app's own); null = a new app. */
+  /**
+   * Whether `<local>@<base>` is free for `app` (or already the app's own); null = a new app.
+   * `guest`: asked for a new app of a developer invite, which cannot get reserved names.
+   */
   async availability(
     app: App | null,
     localPart: string,
+    opts: { guest?: boolean } = {},
   ): Promise<{ address: string; available: boolean; held_by_you: boolean }> {
     const base = this.base()
     const address = `${localPart}@${base}`
@@ -56,7 +61,8 @@ export class BaseAddressService {
       .where(eq(mailAccounts.address, address))
     const owner = held?.appId ?? account?.appId
     const mine = owner !== undefined && owner === app?.id
-    return { address, available: !owner || mine, held_by_you: mine }
+    const reserved = (opts.guest || Boolean(app?.ownerPassId)) && isReservedBaseAddress(localPart)
+    return { address, available: mine || (!owner && !reserved), held_by_you: mine }
   }
 
   async claim(app: App, localPart: string): Promise<BaseAddress> {
@@ -69,6 +75,7 @@ export class BaseAddressService {
     const existing = await this.list(app)
     const mine = existing.find((a) => a.localPart === localPart)
     if (mine) return mine
+    assertBaseAddressAllowed(app, localPart)
     if (existing.length >= MAX_BASE_ADDRESSES_PER_APP) {
       throw new ApiError(
         422,
