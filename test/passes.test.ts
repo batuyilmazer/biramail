@@ -294,6 +294,48 @@ describe('developer passes', () => {
     expect(reused.status).toBe(401)
   })
 
+  it('lets the admin correct the email of a used pass', async () => {
+    await t.admin('POST', '/admin/apps', { slug: 'bira', name: 'bira' })
+    const { pass, code } = await createPass()
+    const patch = (email: string) => t.admin('PATCH', `/admin/passes/${pass.id}`, { email })
+    // Nothing to correct before the first login.
+    expect((await patch('ali@example.org')).status).toBe(409)
+
+    const guest = await guestLogin(code, 'ali@exmaple.org')
+    const linkFor = async (email: string) => {
+      await form('/console/login/email', { email })
+      const links = await t.db.select().from(magicLinks)
+      const link = links.find((l) => l.email === email)
+      if (!link) return null
+      const [m] = await t.db
+        .select()
+        .from(outboundMessages)
+        .where(eq(outboundMessages.id, link.emailId ?? ''))
+      const parsed = await simpleParser((await t.blobs.get(m?.blobId ?? '')) ?? Buffer.alloc(0))
+      return /token=([\w-]+)/.exec(parsed.text ?? '')?.[1] ?? ''
+    }
+    const oldToken = await linkFor('ali@exmaple.org')
+    expect(oldToken).toBeTruthy()
+
+    const own = await patch(`ali@${BASE}`)
+    expect(own.status).toBe(422)
+    expect((await own.json()).error.code).toBe('own_email_required')
+    expect((await patch('not an address')).status).toBe(400)
+    const other = await createPass()
+    await guestLogin(other.code, 'veli@example.org')
+    expect((await patch('veli@example.org')).status).toBe(409)
+
+    const ok = await patch(' Ali@Example.org ')
+    expect(ok.status).toBe(200)
+    expect((await ok.json()).pass.email).toBe('ali@example.org')
+
+    // The old address is out, the new one signs in, and the open session goes on.
+    expect((await t.app.request(`/console/login/verify?token=${oldToken}`)).status).toBe(401)
+    const token = await linkFor('ali@example.org')
+    expect((await t.app.request(`/console/login/verify?token=${token}`)).status).toBe(302)
+    expect((await guest('GET', '/me')).status).toBe(200)
+  })
+
   it('keeps official-looking base domain addresses from guests, not from the operator', async () => {
     const { code } = await createPass({ base_domain_access: true })
     const guest = await guestLogin(code, 'veli@example.org')

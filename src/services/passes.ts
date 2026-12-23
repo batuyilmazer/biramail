@@ -40,10 +40,30 @@ const ceilingFields = {
 }
 export const createPassSchema = z.object(ceilingFields)
 export const updatePassSchema = z
-  .object({ ...ceilingFields, status: z.enum(['active', 'suspended', 'revoked']).optional() })
+  .object({
+    ...ceilingFields,
+    status: z.enum(['active', 'suspended', 'revoked']).optional(),
+    email: z.string().trim().pipe(z.email().max(320)).optional(),
+  })
   .refine((b) => Object.values(b).some((v) => v !== undefined), 'nothing to update')
 export type CreatePassInput = z.infer<typeof createPassSchema>
 export type UpdatePassInput = z.infer<typeof updatePassSchema>
+
+/**
+ * The address a pass is bound to. Sign-in links go there, so it must be one the guest already has
+ * elsewhere: on our own domains it could be a mailbox that does not exist or is someone else's.
+ */
+function passEmail(raw: string): string {
+  const email = raw.trim().toLowerCase()
+  if (isUnderBase(email.slice(email.lastIndexOf('@') + 1))) {
+    throw new ApiError(
+      422,
+      'own_email_required',
+      `Use the person's own email address, not one ending in ${baseDomain()}`,
+    )
+  }
+  return email
+}
 
 /** Whether the pass lets its guest in and keeps its apps running. */
 export function passUsable(pass: Pass, now = new Date()): boolean {
@@ -141,7 +161,20 @@ export class PassService {
       set.expiresAt = input.expires_at ? new Date(input.expires_at) : null
     }
     if (input.status !== undefined) set.status = input.status
-    const [pass] = await this.db.update(passes).set(set).where(eq(passes.id, id)).returning()
+    if (input.email !== undefined) {
+      // Corrects a mistyped address: later links go to the new one, open ones stop working.
+      if (!current.email) throw conflict('No one has used this code yet')
+      set.email = passEmail(input.email)
+    }
+    const [pass] = await this.db
+      .update(passes)
+      .set(set)
+      .where(eq(passes.id, id))
+      .returning()
+      .catch((err) => {
+        if (isUniqueViolation(err)) throw conflict('This email already has a pass')
+        throw err
+      })
     if (!pass) throw notFound('Pass')
     await this.applyCeilings(pass)
     await this.applyUsable(pass)
@@ -194,16 +227,7 @@ export class PassService {
 
   /** First login: binds the code to the email. Later logins go by magic link. */
   async bindCode(code: string, rawEmail: string): Promise<Pass> {
-    const email = rawEmail.trim().toLowerCase()
-    // Sign-in links go to this address, so it must be one the guest already has elsewhere: on
-    // our own domains it could be a mailbox that does not exist or belongs to someone else.
-    if (isUnderBase(email.slice(email.lastIndexOf('@') + 1))) {
-      throw new ApiError(
-        422,
-        'own_email_required',
-        `Use your own email address, not one ending in ${baseDomain()}`,
-      )
-    }
+    const email = passEmail(rawEmail)
     const [pass] = await this.db
       .select()
       .from(passes)

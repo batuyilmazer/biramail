@@ -647,6 +647,10 @@ anahtarları, hesaplar, alan adları, webhook'lar, adresler ve kendi uygulamalar
 davetin tavanı içinde seçilir, aşan istek `422 over_limit` döner; uygulama sayısı dolunca
 `403 app_limit_reached`.
 
+Misafir e-postasını yanlış yazdıysa admin davet sayfasındaki "Giriş e-postası"ndan düzeltir
+(`PATCH /admin/passes/:id { email }`); eski adrese gönderilmiş giriş bağlantıları çalışmaz olur, açık
+oturumlar ve MCP bağlantıları sürer.
+
 Davet düzenlenince tavanın üstündeki uygulama değerleri tavana çekilir. Davet askıya alınır, iptal
 edilir ya da süresi dolarsa (10 dakikada bir kontrol) uygulamaları askıya alınır (anahtarlar 403,
 gönderim durur, veri kalır) ve misafir oturumu biter. Davet yeniden açılınca yalnız davet yüzünden
