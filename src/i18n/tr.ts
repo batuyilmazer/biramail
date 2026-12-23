@@ -248,6 +248,13 @@ export const TR: Record<string, string> = {
   'The API key is shown only now. Save it before leaving this page.':
     'API anahtarı yalnız şimdi gösterilir. Kaydetmeden bu sayfadan çıkmayın.',
   'Your own email address': 'Kendi e-posta adresin',
+  Change: 'Değiştir',
+  'Sign-in email': 'Giriş e-postası',
+  'Change sign-in email': 'Giriş e-postasını değiştir',
+  'Sign-in links go here. Correct it if it was mistyped.':
+    'Giriş bağlantıları bu adrese gider. Yanlış yazıldıysa buradan düzelt.',
+  'Later sign-in links go to the new address; links already sent to the old one stop working. Open sessions and connected assistants are not affected.':
+    'Sonraki giriş bağlantıları yeni adrese gider, eski adrese gönderilmiş olanlar çalışmaz. Açık oturumlar ve bağlı AI asistanları etkilenmez.',
   'Enter an email address you already use (e.g. Gmail). The code is bound to it and your later sign-in links go there. Addresses ending in {domain} are not accepted.':
     'Zaten kullandığın bir e-posta adresini yaz (ör. Gmail). Kod bu adrese bağlanır, sonraki giriş bağlantıların da oraya gelir. {domain} ile biten adresler kabul edilmez.',
   'Enter your own email address. Addresses ending in {domain} are not accepted here. Your code is still unused.':
