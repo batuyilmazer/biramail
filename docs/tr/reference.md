@@ -637,7 +637,8 @@ sayısı, izin verilen özellikler, uygulama başına günlük limit ve hesap ta
 adres izni, son geçerlilik tarihi ve not. Kod (`BIRA-XXXX-XXXX-XXXX-XXXX`) yalnız oluştururken bir
 kez gösterilir, veritabanında özeti tutulur.
 
-Misafir `/console/login`'de kodu ve e-postasını girer; kod o e-postaya bağlanır ve bir daha kodla
+Misafir `/console/login`'de kodu ve kendi e-postasını girer (ana alan adı ve alt alan adlarındaki
+adresler kabul edilmez, kod kullanılmamış kalır); kod o e-postaya bağlanır ve bir daha kodla
 girilemez. Sonraki girişlerde e-postasına giriş bağlantısı gider (`BASE_DOMAIN_APP` uygulamasının magic
 link'i, 15 dakika geçerli, tek kullanımlık). Bu bağlantılar için giden posta açık olmalı.
 
@@ -645,6 +646,10 @@ Misafir panelde yalnız kendi uygulamalarını görür (`/console/api/*`): kurul
 anahtarları, hesaplar, alan adları, webhook'lar, adresler ve kendi uygulamalarının logları. Her değer
 davetin tavanı içinde seçilir, aşan istek `422 over_limit` döner; uygulama sayısı dolunca
 `403 app_limit_reached`.
+
+Misafir e-postasını yanlış yazdıysa admin davet sayfasındaki "Giriş e-postası"ndan düzeltir
+(`PATCH /admin/passes/:id { email }`); eski adrese gönderilmiş giriş bağlantıları çalışmaz olur, açık
+oturumlar ve MCP bağlantıları sürer.
 
 Davet düzenlenince tavanın üstündeki uygulama değerleri tavana çekilir. Davet askıya alınır, iptal
 edilir ya da süresi dolarsa (10 dakikada bir kontrol) uygulamaları askıya alınır (anahtarlar 403,

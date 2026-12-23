@@ -345,10 +345,18 @@ async function pagePass(id) {
   const f = passFields(p)
   const name = p.note || p.email || p.code_hint + '…'
   const setStatus = async (status) => { await api('PATCH', '/passes/' + id, { status }); appsCache = null; toast(t('Saved')); reload() }
+  const changeEmail = () => {
+    const email = h('input', { type: 'email', required: true, maxlength: 320, value: p.email })
+    formDialog(t('Change sign-in email'), { action: t('Save'), text: t('Later sign-in links go to the new address; links already sent to the old one stop working. Open sessions and connected assistants are not affected.'), body: field(t('Email'), email), onsubmit: async () => {
+      await api('PATCH', '/passes/' + id, { email: email.value.trim() })
+      return () => { toast(t('Saved')); reload() }
+    } })
+  }
   render(
     pageHead(name, { back: [t('Developer invites'), '#/passes'], badge: passBadge(p), text: (p.email || t('No one has used the code yet.')) + ' · ' + t('Created ') + fmtTime(p.created_at) }),
     p.status === 'suspended' && callout('err', t('This invite is suspended'), t('Its apps do not work.'), btn(t('Activate'), 'primary', () => setStatus('active'))),
     h('section', { class: 'card flush' }, sectionHead(t('Its apps')), list.length ? table([t('App'), t('Status'), [t('Daily send limit'), 'num']], list.map((a) => tr([mainCell(a.name, a.mail_domain, '#/apps/' + a.id), statusBadge(a.status), number(a.daily_send_limit)], '#/apps/' + a.id))) : nothing(t('No apps yet.'))),
+    p.email && p.status !== 'revoked' && settingsCard(t('Sign-in email'), '', setting(p.email, t('Sign-in links go here. Correct it if it was mistyped.'), btn(t('Change'), '', changeEmail))),
     h('form', { class: 'stack', onsubmit: async () => {
       await api('PATCH', '/passes/' + id, f.body())
       toast(t('Saved. App values above the cap were lowered to it.')); appsCache = null; reload()

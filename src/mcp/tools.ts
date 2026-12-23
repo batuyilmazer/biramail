@@ -493,8 +493,8 @@ function managerTools(scope: 'admin' | 'guest') {
       }),
       update_pass: define({
         description:
-          'Change a pass: ceilings, features, expiry, or status (suspended/revoked suspends its ' +
-          'apps; active resumes them).',
+          'Change a pass: ceilings, features, expiry, status (suspended/revoked suspends its ' +
+          'apps; active resumes them), or email (corrects the sign-in address of a used pass).',
         input: z.object({ pass_id: uuid }).extend(updatePassSchema.shape),
         destructive: true,
         run: ({ pass_id, ...patch }, call) => call('PATCH', `/passes/${pass_id}`, patch),
