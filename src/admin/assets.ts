@@ -1,8 +1,9 @@
 // The console's pages, script and styles, served under /console. No build step: the script is
 // put together here from its parts and stays under the strict CSP (no inline script or style).
 
-import { language, t } from '../i18n/index.js'
+import { language, t, tf } from '../i18n/index.js'
 import { TR } from '../i18n/tr.js'
+import { baseDomain } from '../lib/base-domain.js'
 import { brandName, PRODUCT, SDK_PACKAGE } from '../lib/brand.js'
 import { APP_PAGES_JS } from './app-pages.js'
 import { CAMPAIGN_PAGES_JS } from './campaign-pages.js'
@@ -22,6 +23,15 @@ const head = (title: string) =>
   `<!doctype html>
 <html lang="${language()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>${escapeHtml(title)}</title><link rel="stylesheet" href="/console/app.css"></head>`
+
+/** Said wherever an invite code is typed: which email address to give with it. */
+export const ownEmailNote = () =>
+  escapeHtml(
+    tf(
+      'Enter an email address you already use (e.g. Gmail). The code is bound to it and your later sign-in links go there. Addresses ending in {domain} are not accepted.',
+      { domain: baseDomain() ?? '' },
+    ),
+  )
 
 export function loginHtml(opts: { error?: string; info?: string; next?: string } = {}): string {
   const next = opts.next ? `<input type="hidden" name="next" value="${escapeHtml(opts.next)}">` : ''
@@ -43,9 +53,9 @@ ${msg}
 <div class="card login-more">
 <details open><summary>${t('First sign-in with an invite code')}</summary>
 <form method="post" action="/console/login/pass" class="login-card">${next}
-<p class="muted">${t('The code is bound to this email; later sign-ins use an email link.')}</p>
+<p class="muted">${ownEmailNote()}</p>
 <label class="field"><span>${t('Invite code')}</span><input name="code" autocomplete="off" required placeholder="BIRA-XXXX-XXXX-XXXX-XXXX"></label>
-<label class="field"><span>${t('Email')}</span><input type="email" name="email" autocomplete="email" required></label>
+<label class="field"><span>${t('Your own email address')}</span><input type="email" name="email" autocomplete="email" required></label>
 <button type="submit" class="btn primary">${t('Sign in')}</button>
 </form></details>
 <details><summary>${t('Administrator sign-in')}</summary>

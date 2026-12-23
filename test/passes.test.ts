@@ -93,6 +93,24 @@ describe('developer passes', () => {
     expect(await again.text()).toContain('already used')
   })
 
+  it('refuses an address on our own domains and keeps the code unused', async () => {
+    const { pass, code } = await createPass()
+    expect(await (await t.app.request('/console/login')).text()).toContain(
+      `Addresses ending in ${BASE} are not accepted`,
+    )
+    for (const email of [`ali@${BASE}`, ` Ali@${BASE.toUpperCase()} `, `ali@shop.${BASE}`]) {
+      const res = await form('/console/login/pass', { code, email })
+      expect(res.status).toBe(401)
+      expect(res.headers.get('set-cookie')).toBeNull()
+      expect(await res.text()).toContain('Enter your own email address.')
+    }
+    const row = await (await t.admin('GET', `/admin/passes/${pass.id}`)).json()
+    expect(row.pass).toMatchObject({ email: null, bound_at: null })
+
+    // A domain that only ends in the same letters is someone's own.
+    await guestLogin(code, `ali@not${BASE}`)
+  })
+
   it('gives guests no admin access', async () => {
     const { code } = await createPass()
     const res = await form('/console/login/pass', { code, email: 'ali@example.org' })
