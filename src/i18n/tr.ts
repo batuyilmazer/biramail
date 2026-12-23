@@ -501,6 +501,11 @@ export const TR: Record<string, string> = {
   'Only this mailbox:': 'Yalnız bu kutu:',
   'Selecting one app allows sending mail. Selecting one mailbox lets you choose whether to allow sending. Full access includes no mail tools.':
     'Tek bir uygulama seçersen mail gönderimine izin verirsin. Tek bir posta kutusu seçersen gönderim iznini sen belirlersin. Tam erişim mail araçlarını içermez.',
+  'All my apps and a single app include reading and sending mail in their mailboxes, within your limits. Selecting one mailbox lets you choose whether to allow sending.':
+    'Tüm uygulamalarım ve tek bir uygulama seçenekleri, kutularındaki mailleri okumayı ve limitlerin içinde mail göndermeyi kapsar. Tek bir posta kutusu seçersen gönderim iznini sen belirlersin.',
+  'I have an invite code': 'Davet kodum var',
+  'For your first connection. The AI can then set up your apps and read and send their mail.':
+    'İlk bağlantın için. AI sonra uygulamalarını kurabilir, maillerini okuyup gönderebilir.',
   'Too many wrong passwords from your network. Try again later.':
     'Ağından çok fazla yanlış şifre denendi. Daha sonra tekrar dene.',
   'Too many wrong passwords. Try again in 15 minutes.':

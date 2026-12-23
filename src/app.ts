@@ -74,7 +74,7 @@ import { MailActions } from './services/mail-actions.js'
 import { MessageStore } from './services/messages.js'
 import { OAuthService, serializeGrant } from './services/oauth.js'
 import { PassTokenService } from './services/pass-tokens.js'
-import { PassService } from './services/passes.js'
+import { PassService, passFeatures } from './services/passes.js'
 import { ReportService } from './services/reports.js'
 import { SecretReveals } from './services/secret-reveals.js'
 import { SetupService } from './services/setup.js'
@@ -227,6 +227,7 @@ export function createApp({
   const addressRoutes = v1AddressRoutes(baseAddresses)
   const catchAllRoutes = v1CatchAllRoutes(new CatchAllService(db))
   const templates = new TemplateService(db)
+  const emailRoutes = v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES, templates)
   const templateRoutes = v1TemplateRoutes(templates)
   const contactService = new ContactService(db)
   const audiences = new AudienceService(db)
@@ -350,7 +351,11 @@ export function createApp({
         if (sub.appId) return { scope: 'app', subject: sub.appId }
         return sub.role === 'admin'
           ? { scope: 'admin' }
-          : { scope: 'guest', subject: sub.passId as string }
+          : {
+              scope: 'guest',
+              subject: sub.passId as string,
+              features: passFeatures(await passes.get(sub.passId as string)),
+            }
       },
     }),
   )
@@ -382,6 +387,7 @@ export function createApp({
         ['/forms', formRoutes],
         ['/broadcasts', broadcastRoutes],
         ['/invites', inviteRoutes],
+        ['/emails', emailRoutes],
       ],
     }),
   )
@@ -496,7 +502,7 @@ export function createApp({
   app.route('/v1/accounts', accountRoutes)
   app.route('/v1/accounts', messageRoutes)
   app.route('/v1/accounts', accountSettingsRoutes)
-  app.route('/v1/emails', v1EmailRoutes(emails, db, config.MAX_MESSAGE_BYTES, templates))
+  app.route('/v1/emails', emailRoutes)
   app.route('/v1/invites', inviteRoutes)
   app.route('/v1/templates', templateRoutes)
   app.route('/v1/contacts', contactRoutes)

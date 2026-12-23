@@ -76,7 +76,8 @@ export function setupPrompt(): string {
 
 1. Read the ${GUIDE_URI} resource.
 2. If no app exists yet for this project, check a slug with check_slug, then call setup_app with
-   only the features the project needs. Keep the returned API key: it is shown once.
+   only the features the project needs. If you write the env file yourself, pass deliver: "chat"
+   to get the API key in the result (once); otherwise the person copies it from a one-time link.
 3. Put BIRAMAIL_API_KEY and BIRAMAIL_BASE_URL into the project's env file (never commit it) and
    the example env file without the secret.
 4. Add a small mail module in the project's language that sends through POST /v1/emails (or the

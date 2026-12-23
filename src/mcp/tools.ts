@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { featurePatchSchema } from '../lib/features.js'
+import { type AppFeature, type AppFeatures, featurePatchSchema } from '../lib/features.js'
 import { publicUrlSchema } from '../lib/safe-http.js'
 import { presets, scopes } from '../lib/scopes.js'
 import { updateSegmentSchema, updateTopicSchema } from '../services/audiences.js'
@@ -123,16 +123,17 @@ function managerTools(scope: 'admin' | 'guest') {
       description:
         'Set up a new app in one step (the console wizard): name and slug, features and limits, ' +
         '@base-domain send addresses, own domains, an optional webhook and an API key. Returns the ' +
-        'API key (shown only once), .env lines, ready code to send a first email, the DNS records ' +
-        'of own domains and the MCP command for the new app. Check slugs with check_slug first.',
+        'API key (shown only once), .env lines, ready code to send a first email and the DNS ' +
+        `records of own domains${scope === 'admin' ? ', and the MCP command for the new app' : ''}. ` +
+        'Check slugs with check_slug first.',
       input: setupInputSchema.extend({ deliver }),
-      run: async ({ deliver: mode, ...args }, call, ctx) =>
-        withReveal(
-          await call('POST', '/setup', args),
-          mode,
-          ctx,
-          `${args.slug} · ${args.key_name ?? 'default'}`,
-        ),
+      run: async ({ deliver: mode, ...args }, call, ctx) => {
+        const r = await call('POST', '/setup', args)
+        // A guest's connection already works in the new app: no second MCP entry to suggest.
+        const guide = (r.body as { guide?: { mcp?: unknown } } | null)?.guide
+        if (scope === 'guest' && guide) delete guide.mcp
+        return withReveal(r, mode, ctx, `${args.slug} · ${args.key_name ?? 'default'}`)
+      },
     }),
     setup_options: define({
       description:
@@ -500,8 +501,9 @@ function managerTools(scope: 'admin' | 'guest') {
       }),
     })
   }
-  // Everything an app key can manage, per app (decision A2: but never the mail itself).
-  const skip = new Set([...NOT_FOR_MANAGERS, ...Object.keys(mailTools())])
+  // Everything an app key can manage, per app. Guests also read and send mail in their own apps;
+  // the admin connection never does, so guests' mailboxes stay closed to it (decision A2).
+  const skip = scope === 'guest' ? NOT_FOR_GUESTS : NOT_FOR_ADMIN
   for (const [name, def] of Object.entries(appTools())) {
     if (name in tools || skip.has(name)) continue
     tools[name] = forApp(def)
@@ -509,18 +511,6 @@ function managerTools(scope: 'admin' | 'guest') {
   return tools
 }
 
-/** App tools a manager gets per app; mail tools stay out (decision A2). */
-const NOT_FOR_MANAGERS = new Set([
-  'get_app',
-  'send_email',
-  'send_batch',
-  'reschedule_email',
-  'cancel_email',
-  'get_email',
-  'list_emails',
-  'send_magic_link',
-  'verify_magic_link',
-])
 /** An app tool for managers: takes app_id and calls that app's tenant routes. */
 function forApp(def: ToolDef<z.ZodObject>): ToolDef<z.ZodObject> {
   return {
@@ -871,7 +861,8 @@ function appTools() {
     send_email: define({
       description:
         'Send an email (Resend compatible). Give html and/or text, or a template ' +
-        '({ name, variables, language }): built-in or stored by the app; see list_templates.',
+        '({ name, variables, language }): built-in or stored by the app; see list_templates. ' +
+        "from: any address on the app's domain, a verified own domain or a claimed address.",
       input: sendEmailInput,
       run: (a, call) => call('POST', '/emails', a),
     }),
@@ -1499,6 +1490,42 @@ function audienceTools() {
   }
 }
 
+/**
+ * What app code does at runtime with its API key. Left out for guests to stay under the 100
+ * tools per server some MCP clients accept (Antigravity refuses the whole server above that).
+ */
+const NOT_FOR_GUESTS = new Set([
+  'send_batch',
+  'reschedule_email',
+  'cancel_email',
+  'send_magic_link',
+  'verify_magic_link',
+])
+const NOT_FOR_ADMIN = new Set([
+  ...NOT_FOR_GUESTS,
+  'send_email',
+  'get_email',
+  'list_emails',
+  ...Object.keys(mailTools()),
+])
+
+/** The feature a guest's tool needs; the tool is hidden when the pass does not allow it. */
+const TOOL_FEATURES: [AppFeature, RegExp][] = [
+  ['webhooks', /_webhooks?(_|$)/],
+  ['templates', /_templates?$/],
+  ['invites', /_invites?$/],
+  ['custom_domains', /_domains?$/],
+  ['catch_all', /_catch_all$/],
+  ['audiences', /(^|_)(contacts?|topics?|segments?|forms?|broadcasts?)(_|$)/],
+  ['mailboxes', /_(accounts?|vacation|rules)$/],
+]
+const MAIL_TOOL_NAMES = new Set(Object.keys(mailTools()))
+
+function toolFeature(name: string): AppFeature | undefined {
+  if (MAIL_TOOL_NAMES.has(name)) return 'mailboxes'
+  return TOOL_FEATURES.find(([, re]) => re.test(name))?.[0]
+}
+
 /** Registers the scope's tools; each calls the HTTP API as the connected identity. */
 export function registerTools(
   server: McpServer,
@@ -1506,6 +1533,8 @@ export function registerTools(
   call: ApiCall,
   grant?: MailboxGrant,
   reveal?: ToolContext['reveal'],
+  /** Guests: what the pass allows; tools of other features are not offered. */
+  allowed?: AppFeatures,
 ): void {
   const ctx: ToolContext = { reveal }
   const tools: Record<string, ToolDef<z.ZodObject>> = scope === 'mailbox' && grant
@@ -1516,6 +1545,8 @@ export function registerTools(
         ? {}
         : managerTools(scope)
   for (const [name, t] of Object.entries(tools)) {
+    const feature = toolFeature(name)
+    if (scope === 'guest' && allowed && feature && !allowed[feature]) continue
     server.registerTool(
       name,
       {

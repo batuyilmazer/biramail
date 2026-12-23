@@ -10,7 +10,7 @@ service's own HTTP API with the caller's credentials.
 | Credential | Scope | Example tools |
 | --- | --- | --- |
 | `ADMIN_TOKEN` | operator | `setup_app`, `list_apps`, `update_app` (also `status`: turn a suspended app back on), `get_app_usage`, keys, domains, addresses, webhooks, `search_logs`, `log_stats`, `overview`, `outbound_queue`, `retry_outbound`, `cancel_outbound`, `list_suppressions`, `delete_suppression`, `check_blocklists`, `dmarc_reports`, `tls_reports`, `list_all_accounts`, `set_account_quota`, `pause_sending`, passes, `get_warmup`, `update_warmup`, and every app-key management tool per app (see below) |
-| `bmg_...` guest key (made on the console's MCP page) | guest | the operator's app tools, limited to the guest's own apps and pass limits, `my_pass` |
+| `bmg_...` guest key (made on the console's MCP page) | guest | the operator's app tools, limited to the guest's own apps and pass limits, `my_pass`, and the mail tools, `send_email`, `get_email` and `list_emails` per app (see [One connection for a guest](#one-connection-for-a-guest)) |
 | `bm_...` app API key | one app | `send_email`, `send_batch`, `get_email`, `reschedule_email`, `cancel_email`, templates (`get_template`, `preview_template`, `save_template`), accounts, auto-reply (`set_vacation`), rules (`get_rules`, `set_rules`), catch-all, mail (see below), domains, webhooks (update, rotate secret, deliveries, retry), magic links, invite codes, addresses, contacts (import, export, topics), topics, segments (members), signup forms, broadcasts |
 | `bmo_...` OAuth access token | what the user granted | same as the identity behind it; a mailbox grant gets only that mailbox's mail tools |
 
@@ -18,14 +18,32 @@ Mail tools work on one mailbox (account) of the app: `list_mailboxes`, `list_mes
 mailbox, full-text search with `q`, cursor paging), `get_message`, `get_thread`, `get_attachment`
 (text files as text, others as base64, up to 5 MB), `update_message` (read, star, move),
 `delete_message`, `reply_message` and `forward_message` (`mode: draft` only saves to Drafts),
-`create_draft` and `send_draft`. The operator and guest connections have no mail tools: reading
-mail needs an app key, a one-app grant or a mailbox grant.
+`create_draft` and `send_draft`. The operator connection has no mail tools, so other people's
+mailboxes stay closed to it: reading mail there needs an app key, a one-app grant or a mailbox grant.
 
 Operator and guest connections also get the app-key management tools with an extra `app_id`:
 account settings and forwarding (`update_account`), deletes (`delete_account`, `delete_webhook`,
 `delete_domain`, `release_address`), templates, contacts, topics, segments, broadcasts and invite
-codes, auto-reply and rules, catch-all, signup forms, webhook deliveries. Sending mail and reading
-mailboxes are left out on purpose.
+codes, auto-reply and rules, catch-all, signup forms, webhook deliveries. For the operator, sending
+mail and reading mailboxes are left out on purpose.
+
+### One connection for a guest
+
+A developer invite and one MCP connection cover everything a guest needs. The assistant adds
+`https://<api host>/mcp`; the browser opens once, the guest types the invite code and an email
+address, and allows "All my apps". From then on the assistant can, in the same connection:
+
+1. set up an app: `setup_app` (with `deliver: "chat"` when it writes the API key into the project
+   itself, for the [SDK](quickstart.md));
+2. open mailboxes: `create_account` (`kind: "agent"` for one only the AI uses);
+3. read and answer mail: `list_messages`, `get_message`, `reply_message` and the other mail tools;
+4. send: `send_email`.
+
+All of these take the `app_id`, reach only the guest's own apps, and count against the app's daily
+send limit. A suspended app cannot send or change anything. Tools of features the invite does not
+allow are not listed. Batches, scheduled email changes and magic links are calls for app code
+(API key), so they are not in the guest's list either; that keeps it under the 100 tools per server
+that some clients accept.
 
 ### API keys
 
@@ -88,7 +106,7 @@ claude mcp add --transport http biramail https://api.example.com/mcp \
 Without a key, through OAuth: add `https://api.example.com/mcp` as a custom connector in your
 client (claude.ai, Claude Desktop or mobile, or `claude mcp add --transport http biramail
 https://api.example.com/mcp` and then Authenticate in `/mcp`). The server signs you in through
-the console and asks whether to grant access to everything or to one app.
+the console and asks whether to grant access to everything, to one app or to one mailbox.
 
 ## OAuth details
 
